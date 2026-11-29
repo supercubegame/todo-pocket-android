@@ -1,0 +1,6084 @@
+{
+  "status": "PASS",
+  "scope": "REBUILT_OLD_SOURCE_SAME_FIXED_KEY_OVERWRITE_NOT_EXISTING_PHONE_CERTIFICATE",
+  "commit": "797dbd8545a6c308b80343ff59a148ebc31d09ec",
+  "run_id": "46206069467",
+  "run_attempt": "1",
+  "devices": {
+    "26": {
+      "status": "PASS",
+      "scope": "REBUILT_OLD_SOURCE_SAME_FIXED_KEY_OVERWRITE_NOT_EXISTING_PHONE_CERTIFICATE",
+      "commit": "797dbd8545a6c308b80343ff59a148ebc31d09ec",
+      "run_id": "46206069467",
+      "run_attempt": "1",
+      "api": 26,
+      "old_source": "f42e88e10052a4c71e21b83aa0d4475849b807a0",
+      "labels": [
+        "old_installed_exact",
+        "ui_nonempty_fixture",
+        "before_independent_snapshot",
+        "replace_without_uninstall",
+        "new_installed_exact",
+        "immediate_state_exact",
+        "new_ui_opens",
+        "restart_state_exact"
+      ],
+      "installed": {
+        "old_apk": "f508c1e10682e84a197076be4fdfb0a42e0595c7f0d98fa10126993fef121dcd",
+        "new_apk": "097a7b5f64554c22986f4bfbf918e9130629029578b5a054d75d641cc1122f54"
+      },
+      "snapshots": {
+        "before": {
+          "database": {
+            "version": 3,
+            "schema": [
+              [
+                "index",
+                "application_package",
+                "applications",
+                "CREATE UNIQUE INDEX application_package ON applications(package_name) WHERE package_name<>''"
+              ],
+              [
+                "index",
+                "ledger_activity_day",
+                "ledger",
+                "CREATE INDEX ledger_activity_day ON ledger(activity_id,day)"
+              ],
+              [
+                "index",
+                "sqlite_autoindex_batches_1",
+                "batches",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_1",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_2",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_checkins_1",
+                "checkins",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_notes_1",
+                "field_notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_1",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_2",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_values_1",
+                "field_values",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_fields_1",
+                "fields",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_1",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_2",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_legacy_imports_1",
+                "legacy_imports",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_media_1",
+                "media",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_notes_1",
+                "notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_paths_1",
+                "paths",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_1",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_2",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_1",
+                "todos",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_2",
+                "todos",
+                null
+              ],
+              [
+                "table",
+                "activities",
+                "activities",
+                "CREATE TABLE activities(id INTEGER PRIMARY KEY CHECK(id>0),category_id INTEGER NOT NULL REFERENCES categories(id),application_id INTEGER REFERENCES applications(id),title TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "android_metadata",
+                "android_metadata",
+                "CREATE TABLE android_metadata (locale TEXT)"
+              ],
+              [
+                "table",
+                "applications",
+                "applications",
+                "CREATE TABLE applications(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL,package_name TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "batches",
+                "batches",
+                "CREATE TABLE batches(id TEXT PRIMARY KEY NOT NULL,payload BLOB NOT NULL,revision INTEGER NOT NULL,undone INTEGER NOT NULL CHECK(undone IN(0,1)))"
+              ],
+              [
+                "table",
+                "blocks",
+                "blocks",
+                "CREATE TABLE blocks(note_id TEXT NOT NULL REFERENCES notes(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),kind TEXT NOT NULL CHECK(kind IN('TEXT','IMAGE')),text TEXT NOT NULL,asset_id TEXT REFERENCES media(id),caption TEXT NOT NULL,private INTEGER NOT NULL CHECK(private IN(0,1)), original_asset_id TEXT REFERENCES media(id) CHECK(kind='IMAGE' OR original_asset_id IS NULL),PRIMARY KEY(note_id,id),UNIQUE(note_id,position),CHECK((kind='TEXT' AND asset_id IS NULL) OR (kind='IMAGE' AND asset_id IS NOT NULL)))"
+              ],
+              [
+                "table",
+                "categories",
+                "categories",
+                "CREATE TABLE categories(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL CHECK(length(trim(name))>0),position INTEGER NOT NULL CHECK(position>=0))"
+              ],
+              [
+                "table",
+                "checkins",
+                "checkins",
+                "CREATE TABLE checkins(activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('DONE','SKIPPED')),memo TEXT NOT NULL,recorded_at TEXT NOT NULL,PRIMARY KEY(activity_id,day))"
+              ],
+              [
+                "table",
+                "field_notes",
+                "field_notes",
+                "CREATE TABLE field_notes(note_id TEXT PRIMARY KEY NOT NULL REFERENCES notes(id),field_id TEXT NOT NULL REFERENCES fields(id))"
+              ],
+              [
+                "table",
+                "field_options",
+                "field_options",
+                "CREATE TABLE field_options(field_id TEXT NOT NULL REFERENCES fields(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),PRIMARY KEY(field_id,id),UNIQUE(field_id,position))"
+              ],
+              [
+                "table",
+                "field_values",
+                "field_values",
+                "CREATE TABLE field_values(activity_id INTEGER NOT NULL REFERENCES activities(id),field_id TEXT NOT NULL REFERENCES fields(id),position INTEGER NOT NULL CHECK(position>=0),value TEXT NOT NULL,PRIMARY KEY(activity_id,field_id,position))"
+              ],
+              [
+                "table",
+                "fields",
+                "fields",
+                "CREATE TABLE fields(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,type TEXT NOT NULL CHECK(type IN('TEXT','LONG_TEXT','NUMBER','DATE','SELECT','MULTI_SELECT','LINK','BOOLEAN')),archived INTEGER NOT NULL CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "ledger",
+                "ledger",
+                "CREATE TABLE ledger(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('EXPENSE','REFUND','INCOME','PLANNED')),cents INTEGER NOT NULL CHECK(cents>=0),memo TEXT NOT NULL,batch_id TEXT NOT NULL REFERENCES batches(id),position INTEGER NOT NULL CHECK(position>=0),UNIQUE(batch_id,position))"
+              ],
+              [
+                "table",
+                "legacy_imports",
+                "legacy_imports",
+                "CREATE TABLE legacy_imports(source_id TEXT PRIMARY KEY NOT NULL,item_count INTEGER NOT NULL CHECK(item_count>=0))"
+              ],
+              [
+                "table",
+                "media",
+                "media",
+                "CREATE TABLE media(id TEXT PRIMARY KEY NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>0))"
+              ],
+              [
+                "table",
+                "notes",
+                "notes",
+                "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),title TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "paths",
+                "paths",
+                "CREATE TABLE paths(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,position))"
+              ],
+              [
+                "table",
+                "revision",
+                "revision",
+                "CREATE TABLE revision(id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL CHECK(value>=0))"
+              ],
+              [
+                "table",
+                "tags",
+                "tags",
+                "CREATE TABLE tags(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,text),UNIQUE(activity_id,position))"
+              ],
+              [
+                "table",
+                "todos",
+                "todos",
+                "CREATE TABLE todos(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL CHECK(length(trim(title))>0),done INTEGER NOT NULL CHECK(done IN(0,1)),position INTEGER NOT NULL CHECK(position>=0) UNIQUE)"
+              ]
+            ],
+            "tables": {
+              "activities": {
+                "columns": [
+                  "id",
+                  "id",
+                  "category_id",
+                  "application_id",
+                  "title",
+                  "archived"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "android_metadata": {
+                "columns": [
+                  "rowid",
+                  "locale"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "en_US"
+                    ]
+                  ]
+                ]
+              },
+              "applications": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "package_name"
+                ],
+                "rows": []
+              },
+              "batches": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "payload",
+                  "revision",
+                  "undone"
+                ],
+                "rows": []
+              },
+              "blocks": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "id",
+                  "position",
+                  "kind",
+                  "text",
+                  "asset_id",
+                  "caption",
+                  "private",
+                  "original_asset_id"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "74c9d2e0-4646-499b-9e7b-04b995fca9a8"
+                    ],
+                    [
+                      "text",
+                      "d5d14693-f0b6-4c70-be81-2daf16520671"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "text",
+                      "TEXT"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_text"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ],
+                  [
+                    [
+                      "integer",
+                      "2"
+                    ],
+                    [
+                      "text",
+                      "74c9d2e0-4646-499b-9e7b-04b995fca9a8"
+                    ],
+                    [
+                      "text",
+                      "165437f1-6f69-4280-ab48-c62f6425c755"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "IMAGE"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "text",
+                      "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ]
+                ]
+              },
+              "categories": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_category"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "checkins": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "day",
+                  "status",
+                  "memo",
+                  "recorded_at"
+                ],
+                "rows": []
+              },
+              "field_notes": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "field_id"
+                ],
+                "rows": []
+              },
+              "field_options": {
+                "columns": [
+                  "rowid",
+                  "field_id",
+                  "id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "field_values": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "field_id",
+                  "position",
+                  "value"
+                ],
+                "rows": []
+              },
+              "fields": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "name",
+                  "type",
+                  "archived"
+                ],
+                "rows": []
+              },
+              "ledger": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "day",
+                  "kind",
+                  "cents",
+                  "memo",
+                  "batch_id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "legacy_imports": {
+                "columns": [
+                  "rowid",
+                  "source_id",
+                  "item_count"
+                ],
+                "rows": []
+              },
+              "media": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "mime",
+                  "bytes"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106"
+                    ],
+                    [
+                      "text",
+                      "image/png"
+                    ],
+                    [
+                      "integer",
+                      "310"
+                    ]
+                  ]
+                ]
+              },
+              "notes": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "title"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "74c9d2e0-4646-499b-9e7b-04b995fca9a8"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ]
+                  ]
+                ]
+              },
+              "paths": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "revision": {
+                "columns": [
+                  "id",
+                  "id",
+                  "value"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "7"
+                    ]
+                  ]
+                ]
+              },
+              "tags": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "todos": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "title",
+                  "done",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "0c89ee90-c91a-4193-ba30-5c6975e00ed9"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_todo"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              }
+            }
+          },
+          "media": {
+            "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106": {
+              "bytes": 310,
+              "base64": "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAABHNCSVQICAgIfAhkiAAAAO1JREFUeJzt0UERwCAAwDDACcqwgfshI481CnrXue/5RpilA/6uAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AHtupAK3kqDA4QAAAABJRU5ErkJggg=="
+            }
+          },
+          "uid": "10077"
+        },
+        "immediate": {
+          "database": {
+            "version": 3,
+            "schema": [
+              [
+                "index",
+                "application_package",
+                "applications",
+                "CREATE UNIQUE INDEX application_package ON applications(package_name) WHERE package_name<>''"
+              ],
+              [
+                "index",
+                "ledger_activity_day",
+                "ledger",
+                "CREATE INDEX ledger_activity_day ON ledger(activity_id,day)"
+              ],
+              [
+                "index",
+                "sqlite_autoindex_batches_1",
+                "batches",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_1",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_2",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_checkins_1",
+                "checkins",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_notes_1",
+                "field_notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_1",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_2",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_values_1",
+                "field_values",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_fields_1",
+                "fields",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_1",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_2",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_legacy_imports_1",
+                "legacy_imports",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_media_1",
+                "media",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_notes_1",
+                "notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_paths_1",
+                "paths",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_1",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_2",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_1",
+                "todos",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_2",
+                "todos",
+                null
+              ],
+              [
+                "table",
+                "activities",
+                "activities",
+                "CREATE TABLE activities(id INTEGER PRIMARY KEY CHECK(id>0),category_id INTEGER NOT NULL REFERENCES categories(id),application_id INTEGER REFERENCES applications(id),title TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "android_metadata",
+                "android_metadata",
+                "CREATE TABLE android_metadata (locale TEXT)"
+              ],
+              [
+                "table",
+                "applications",
+                "applications",
+                "CREATE TABLE applications(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL,package_name TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "batches",
+                "batches",
+                "CREATE TABLE batches(id TEXT PRIMARY KEY NOT NULL,payload BLOB NOT NULL,revision INTEGER NOT NULL,undone INTEGER NOT NULL CHECK(undone IN(0,1)))"
+              ],
+              [
+                "table",
+                "blocks",
+                "blocks",
+                "CREATE TABLE blocks(note_id TEXT NOT NULL REFERENCES notes(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),kind TEXT NOT NULL CHECK(kind IN('TEXT','IMAGE')),text TEXT NOT NULL,asset_id TEXT REFERENCES media(id),caption TEXT NOT NULL,private INTEGER NOT NULL CHECK(private IN(0,1)), original_asset_id TEXT REFERENCES media(id) CHECK(kind='IMAGE' OR original_asset_id IS NULL),PRIMARY KEY(note_id,id),UNIQUE(note_id,position),CHECK((kind='TEXT' AND asset_id IS NULL) OR (kind='IMAGE' AND asset_id IS NOT NULL)))"
+              ],
+              [
+                "table",
+                "categories",
+                "categories",
+                "CREATE TABLE categories(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL CHECK(length(trim(name))>0),position INTEGER NOT NULL CHECK(position>=0))"
+              ],
+              [
+                "table",
+                "checkins",
+                "checkins",
+                "CREATE TABLE checkins(activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('DONE','SKIPPED')),memo TEXT NOT NULL,recorded_at TEXT NOT NULL,PRIMARY KEY(activity_id,day))"
+              ],
+              [
+                "table",
+                "field_notes",
+                "field_notes",
+                "CREATE TABLE field_notes(note_id TEXT PRIMARY KEY NOT NULL REFERENCES notes(id),field_id TEXT NOT NULL REFERENCES fields(id))"
+              ],
+              [
+                "table",
+                "field_options",
+                "field_options",
+                "CREATE TABLE field_options(field_id TEXT NOT NULL REFERENCES fields(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),PRIMARY KEY(field_id,id),UNIQUE(field_id,position))"
+              ],
+              [
+                "table",
+                "field_values",
+                "field_values",
+                "CREATE TABLE field_values(activity_id INTEGER NOT NULL REFERENCES activities(id),field_id TEXT NOT NULL REFERENCES fields(id),position INTEGER NOT NULL CHECK(position>=0),value TEXT NOT NULL,PRIMARY KEY(activity_id,field_id,position))"
+              ],
+              [
+                "table",
+                "fields",
+                "fields",
+                "CREATE TABLE fields(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,type TEXT NOT NULL CHECK(type IN('TEXT','LONG_TEXT','NUMBER','DATE','SELECT','MULTI_SELECT','LINK','BOOLEAN')),archived INTEGER NOT NULL CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "ledger",
+                "ledger",
+                "CREATE TABLE ledger(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('EXPENSE','REFUND','INCOME','PLANNED')),cents INTEGER NOT NULL CHECK(cents>=0),memo TEXT NOT NULL,batch_id TEXT NOT NULL REFERENCES batches(id),position INTEGER NOT NULL CHECK(position>=0),UNIQUE(batch_id,position))"
+              ],
+              [
+                "table",
+                "legacy_imports",
+                "legacy_imports",
+                "CREATE TABLE legacy_imports(source_id TEXT PRIMARY KEY NOT NULL,item_count INTEGER NOT NULL CHECK(item_count>=0))"
+              ],
+              [
+                "table",
+                "media",
+                "media",
+                "CREATE TABLE media(id TEXT PRIMARY KEY NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>0))"
+              ],
+              [
+                "table",
+                "notes",
+                "notes",
+                "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),title TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "paths",
+                "paths",
+                "CREATE TABLE paths(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,position))"
+              ],
+              [
+                "table",
+                "revision",
+                "revision",
+                "CREATE TABLE revision(id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL CHECK(value>=0))"
+              ],
+              [
+                "table",
+                "tags",
+                "tags",
+                "CREATE TABLE tags(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,text),UNIQUE(activity_id,position))"
+              ],
+              [
+                "table",
+                "todos",
+                "todos",
+                "CREATE TABLE todos(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL CHECK(length(trim(title))>0),done INTEGER NOT NULL CHECK(done IN(0,1)),position INTEGER NOT NULL CHECK(position>=0) UNIQUE)"
+              ]
+            ],
+            "tables": {
+              "activities": {
+                "columns": [
+                  "id",
+                  "id",
+                  "category_id",
+                  "application_id",
+                  "title",
+                  "archived"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "android_metadata": {
+                "columns": [
+                  "rowid",
+                  "locale"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "en_US"
+                    ]
+                  ]
+                ]
+              },
+              "applications": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "package_name"
+                ],
+                "rows": []
+              },
+              "batches": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "payload",
+                  "revision",
+                  "undone"
+                ],
+                "rows": []
+              },
+              "blocks": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "id",
+                  "position",
+                  "kind",
+                  "text",
+                  "asset_id",
+                  "caption",
+                  "private",
+                  "original_asset_id"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "74c9d2e0-4646-499b-9e7b-04b995fca9a8"
+                    ],
+                    [
+                      "text",
+                      "d5d14693-f0b6-4c70-be81-2daf16520671"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "text",
+                      "TEXT"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_text"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ],
+                  [
+                    [
+                      "integer",
+                      "2"
+                    ],
+                    [
+                      "text",
+                      "74c9d2e0-4646-499b-9e7b-04b995fca9a8"
+                    ],
+                    [
+                      "text",
+                      "165437f1-6f69-4280-ab48-c62f6425c755"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "IMAGE"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "text",
+                      "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ]
+                ]
+              },
+              "categories": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_category"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "checkins": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "day",
+                  "status",
+                  "memo",
+                  "recorded_at"
+                ],
+                "rows": []
+              },
+              "field_notes": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "field_id"
+                ],
+                "rows": []
+              },
+              "field_options": {
+                "columns": [
+                  "rowid",
+                  "field_id",
+                  "id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "field_values": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "field_id",
+                  "position",
+                  "value"
+                ],
+                "rows": []
+              },
+              "fields": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "name",
+                  "type",
+                  "archived"
+                ],
+                "rows": []
+              },
+              "ledger": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "day",
+                  "kind",
+                  "cents",
+                  "memo",
+                  "batch_id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "legacy_imports": {
+                "columns": [
+                  "rowid",
+                  "source_id",
+                  "item_count"
+                ],
+                "rows": []
+              },
+              "media": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "mime",
+                  "bytes"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106"
+                    ],
+                    [
+                      "text",
+                      "image/png"
+                    ],
+                    [
+                      "integer",
+                      "310"
+                    ]
+                  ]
+                ]
+              },
+              "notes": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "title"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "74c9d2e0-4646-499b-9e7b-04b995fca9a8"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ]
+                  ]
+                ]
+              },
+              "paths": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "revision": {
+                "columns": [
+                  "id",
+                  "id",
+                  "value"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "7"
+                    ]
+                  ]
+                ]
+              },
+              "tags": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "todos": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "title",
+                  "done",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "0c89ee90-c91a-4193-ba30-5c6975e00ed9"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_todo"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              }
+            }
+          },
+          "media": {
+            "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106": {
+              "bytes": 310,
+              "base64": "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAABHNCSVQICAgIfAhkiAAAAO1JREFUeJzt0UERwCAAwDDACcqwgfshI481CnrXue/5RpilA/6uAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AHtupAK3kqDA4QAAAABJRU5ErkJggg=="
+            }
+          },
+          "uid": "10077"
+        },
+        "restart": {
+          "database": {
+            "version": 3,
+            "schema": [
+              [
+                "index",
+                "application_package",
+                "applications",
+                "CREATE UNIQUE INDEX application_package ON applications(package_name) WHERE package_name<>''"
+              ],
+              [
+                "index",
+                "ledger_activity_day",
+                "ledger",
+                "CREATE INDEX ledger_activity_day ON ledger(activity_id,day)"
+              ],
+              [
+                "index",
+                "sqlite_autoindex_batches_1",
+                "batches",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_1",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_2",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_checkins_1",
+                "checkins",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_notes_1",
+                "field_notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_1",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_2",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_values_1",
+                "field_values",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_fields_1",
+                "fields",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_1",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_2",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_legacy_imports_1",
+                "legacy_imports",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_media_1",
+                "media",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_notes_1",
+                "notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_paths_1",
+                "paths",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_1",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_2",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_1",
+                "todos",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_2",
+                "todos",
+                null
+              ],
+              [
+                "table",
+                "activities",
+                "activities",
+                "CREATE TABLE activities(id INTEGER PRIMARY KEY CHECK(id>0),category_id INTEGER NOT NULL REFERENCES categories(id),application_id INTEGER REFERENCES applications(id),title TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "android_metadata",
+                "android_metadata",
+                "CREATE TABLE android_metadata (locale TEXT)"
+              ],
+              [
+                "table",
+                "applications",
+                "applications",
+                "CREATE TABLE applications(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL,package_name TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "batches",
+                "batches",
+                "CREATE TABLE batches(id TEXT PRIMARY KEY NOT NULL,payload BLOB NOT NULL,revision INTEGER NOT NULL,undone INTEGER NOT NULL CHECK(undone IN(0,1)))"
+              ],
+              [
+                "table",
+                "blocks",
+                "blocks",
+                "CREATE TABLE blocks(note_id TEXT NOT NULL REFERENCES notes(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),kind TEXT NOT NULL CHECK(kind IN('TEXT','IMAGE')),text TEXT NOT NULL,asset_id TEXT REFERENCES media(id),caption TEXT NOT NULL,private INTEGER NOT NULL CHECK(private IN(0,1)), original_asset_id TEXT REFERENCES media(id) CHECK(kind='IMAGE' OR original_asset_id IS NULL),PRIMARY KEY(note_id,id),UNIQUE(note_id,position),CHECK((kind='TEXT' AND asset_id IS NULL) OR (kind='IMAGE' AND asset_id IS NOT NULL)))"
+              ],
+              [
+                "table",
+                "categories",
+                "categories",
+                "CREATE TABLE categories(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL CHECK(length(trim(name))>0),position INTEGER NOT NULL CHECK(position>=0))"
+              ],
+              [
+                "table",
+                "checkins",
+                "checkins",
+                "CREATE TABLE checkins(activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('DONE','SKIPPED')),memo TEXT NOT NULL,recorded_at TEXT NOT NULL,PRIMARY KEY(activity_id,day))"
+              ],
+              [
+                "table",
+                "field_notes",
+                "field_notes",
+                "CREATE TABLE field_notes(note_id TEXT PRIMARY KEY NOT NULL REFERENCES notes(id),field_id TEXT NOT NULL REFERENCES fields(id))"
+              ],
+              [
+                "table",
+                "field_options",
+                "field_options",
+                "CREATE TABLE field_options(field_id TEXT NOT NULL REFERENCES fields(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),PRIMARY KEY(field_id,id),UNIQUE(field_id,position))"
+              ],
+              [
+                "table",
+                "field_values",
+                "field_values",
+                "CREATE TABLE field_values(activity_id INTEGER NOT NULL REFERENCES activities(id),field_id TEXT NOT NULL REFERENCES fields(id),position INTEGER NOT NULL CHECK(position>=0),value TEXT NOT NULL,PRIMARY KEY(activity_id,field_id,position))"
+              ],
+              [
+                "table",
+                "fields",
+                "fields",
+                "CREATE TABLE fields(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,type TEXT NOT NULL CHECK(type IN('TEXT','LONG_TEXT','NUMBER','DATE','SELECT','MULTI_SELECT','LINK','BOOLEAN')),archived INTEGER NOT NULL CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "ledger",
+                "ledger",
+                "CREATE TABLE ledger(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('EXPENSE','REFUND','INCOME','PLANNED')),cents INTEGER NOT NULL CHECK(cents>=0),memo TEXT NOT NULL,batch_id TEXT NOT NULL REFERENCES batches(id),position INTEGER NOT NULL CHECK(position>=0),UNIQUE(batch_id,position))"
+              ],
+              [
+                "table",
+                "legacy_imports",
+                "legacy_imports",
+                "CREATE TABLE legacy_imports(source_id TEXT PRIMARY KEY NOT NULL,item_count INTEGER NOT NULL CHECK(item_count>=0))"
+              ],
+              [
+                "table",
+                "media",
+                "media",
+                "CREATE TABLE media(id TEXT PRIMARY KEY NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>0))"
+              ],
+              [
+                "table",
+                "notes",
+                "notes",
+                "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),title TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "paths",
+                "paths",
+                "CREATE TABLE paths(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,position))"
+              ],
+              [
+                "table",
+                "revision",
+                "revision",
+                "CREATE TABLE revision(id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL CHECK(value>=0))"
+              ],
+              [
+                "table",
+                "tags",
+                "tags",
+                "CREATE TABLE tags(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,text),UNIQUE(activity_id,position))"
+              ],
+              [
+                "table",
+                "todos",
+                "todos",
+                "CREATE TABLE todos(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL CHECK(length(trim(title))>0),done INTEGER NOT NULL CHECK(done IN(0,1)),position INTEGER NOT NULL CHECK(position>=0) UNIQUE)"
+              ]
+            ],
+            "tables": {
+              "activities": {
+                "columns": [
+                  "id",
+                  "id",
+                  "category_id",
+                  "application_id",
+                  "title",
+                  "archived"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "android_metadata": {
+                "columns": [
+                  "rowid",
+                  "locale"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "en_US"
+                    ]
+                  ]
+                ]
+              },
+              "applications": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "package_name"
+                ],
+                "rows": []
+              },
+              "batches": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "payload",
+                  "revision",
+                  "undone"
+                ],
+                "rows": []
+              },
+              "blocks": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "id",
+                  "position",
+                  "kind",
+                  "text",
+                  "asset_id",
+                  "caption",
+                  "private",
+                  "original_asset_id"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "74c9d2e0-4646-499b-9e7b-04b995fca9a8"
+                    ],
+                    [
+                      "text",
+                      "d5d14693-f0b6-4c70-be81-2daf16520671"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "text",
+                      "TEXT"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_text"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ],
+                  [
+                    [
+                      "integer",
+                      "2"
+                    ],
+                    [
+                      "text",
+                      "74c9d2e0-4646-499b-9e7b-04b995fca9a8"
+                    ],
+                    [
+                      "text",
+                      "165437f1-6f69-4280-ab48-c62f6425c755"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "IMAGE"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "text",
+                      "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ]
+                ]
+              },
+              "categories": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_category"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "checkins": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "day",
+                  "status",
+                  "memo",
+                  "recorded_at"
+                ],
+                "rows": []
+              },
+              "field_notes": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "field_id"
+                ],
+                "rows": []
+              },
+              "field_options": {
+                "columns": [
+                  "rowid",
+                  "field_id",
+                  "id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "field_values": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "field_id",
+                  "position",
+                  "value"
+                ],
+                "rows": []
+              },
+              "fields": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "name",
+                  "type",
+                  "archived"
+                ],
+                "rows": []
+              },
+              "ledger": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "day",
+                  "kind",
+                  "cents",
+                  "memo",
+                  "batch_id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "legacy_imports": {
+                "columns": [
+                  "rowid",
+                  "source_id",
+                  "item_count"
+                ],
+                "rows": []
+              },
+              "media": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "mime",
+                  "bytes"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106"
+                    ],
+                    [
+                      "text",
+                      "image/png"
+                    ],
+                    [
+                      "integer",
+                      "310"
+                    ]
+                  ]
+                ]
+              },
+              "notes": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "title"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "74c9d2e0-4646-499b-9e7b-04b995fca9a8"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ]
+                  ]
+                ]
+              },
+              "paths": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "revision": {
+                "columns": [
+                  "id",
+                  "id",
+                  "value"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "7"
+                    ]
+                  ]
+                ]
+              },
+              "tags": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "todos": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "title",
+                  "done",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "0c89ee90-c91a-4193-ba30-5c6975e00ed9"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_todo"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              }
+            }
+          },
+          "media": {
+            "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106": {
+              "bytes": 310,
+              "base64": "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAABHNCSVQICAgIfAhkiAAAAO1JREFUeJzt0UERwCAAwDDACcqwgfshI481CnrXue/5RpilA/6uAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AHtupAK3kqDA4QAAAABJRU5ErkJggg=="
+            }
+          },
+          "uid": "10077"
+        }
+      },
+      "commands": [
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "getprop",
+            "ro.kernel.qemu"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 2,
+          "stderr_bytes": 0,
+          "stdout_sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "pm",
+            "list",
+            "packages",
+            "com.supercubegame.pockettodo.v12.preview"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "install",
+            "-t",
+            "upgrade-input/legacy.apk"
+          ],
+          "timeout": 120,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 36,
+          "stderr_bytes": 0,
+          "stdout_sha256": "781a31c82430c97897af612ece5e0ca2205e301cb5ff121ce2660541ea5182c7",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "pm",
+            "path",
+            "com.supercubegame.pockettodo.v12.preview"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 93,
+          "stderr_bytes": 0,
+          "stdout_sha256": "96bbe1b2cc4674d1b5ccacbb1c33d86c59e261f8f276109323417ae19614e0f9",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "am",
+            "start",
+            "-W",
+            "-n",
+            "com.supercubegame.pockettodo.v12.preview/com.supercubegame.pockettodo.MainActivity"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 267,
+          "stderr_bytes": 0,
+          "stdout_sha256": "84bf3aced44b0492fa99a781a057cf6bea869268db634a052fbc46fc46686307",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "126",
+            "550"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "text",
+            "Upgrade_keep_todo"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "268",
+            "301"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "159",
+            "604"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "65",
+            "194"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "160",
+            "315"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "text",
+            "Upgrade_category"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "252",
+            "268"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "62",
+            "311"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "160",
+            "315"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "text",
+            "Upgrade_activity"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "252",
+            "268"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "160",
+            "355"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "160",
+            "478"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "89",
+            "264"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "160",
+            "315"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "text",
+            "Upgrade_keep_text"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "252",
+            "288"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "231",
+            "264"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "245",
+            "408"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "databases"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 50,
+          "stderr_bytes": 0,
+          "stdout_sha256": "5691153cc8b53999ad12e62048227e38a599cdb8df24c34ea192df5d6e31348c",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "databases/pocket-v12.db"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 4096,
+          "stderr_bytes": 0,
+          "stdout_sha256": "295ae3bff4a9fd227803c567916a72dd83715effd999e086c751a307f2708e0d",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "databases/pocket-v12.db-wal"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 284312,
+          "stderr_bytes": 0,
+          "stdout_sha256": "a16b10cf63846ef5490cfc97581b138768697a3d2ea7fca3c3371e141d6f2254",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "files/media"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 65,
+          "stderr_bytes": 0,
+          "stdout_sha256": "6023e10b9b3f3c487b769af1fdb2b6654371a86728dc5ae0342b8c9e1de11dbd",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "files/media/fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 310,
+          "stderr_bytes": 0,
+          "stdout_sha256": "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "id",
+            "-u"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 6,
+          "stderr_bytes": 0,
+          "stdout_sha256": "b426cedf0d9ff7c81bf6818cca211a4179f330db3f884754c7f83dd73f778678",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "install",
+            "-r",
+            "-t",
+            "upgrade-evidence/candidate.apk"
+          ],
+          "timeout": 120,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 36,
+          "stderr_bytes": 0,
+          "stdout_sha256": "781a31c82430c97897af612ece5e0ca2205e301cb5ff121ce2660541ea5182c7",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "pm",
+            "path",
+            "com.supercubegame.pockettodo.v12.preview"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 93,
+          "stderr_bytes": 0,
+          "stdout_sha256": "0c6b861e84513f675b16ed9f146b03dc72edbcf4f6eefe7b9453806f6169faec",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "databases"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 50,
+          "stderr_bytes": 0,
+          "stdout_sha256": "5691153cc8b53999ad12e62048227e38a599cdb8df24c34ea192df5d6e31348c",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "databases/pocket-v12.db"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 4096,
+          "stderr_bytes": 0,
+          "stdout_sha256": "295ae3bff4a9fd227803c567916a72dd83715effd999e086c751a307f2708e0d",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "databases/pocket-v12.db-wal"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 284312,
+          "stderr_bytes": 0,
+          "stdout_sha256": "a16b10cf63846ef5490cfc97581b138768697a3d2ea7fca3c3371e141d6f2254",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "files/media"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 65,
+          "stderr_bytes": 0,
+          "stdout_sha256": "6023e10b9b3f3c487b769af1fdb2b6654371a86728dc5ae0342b8c9e1de11dbd",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "files/media/fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 310,
+          "stderr_bytes": 0,
+          "stdout_sha256": "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "id",
+            "-u"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 6,
+          "stderr_bytes": 0,
+          "stdout_sha256": "b426cedf0d9ff7c81bf6818cca211a4179f330db3f884754c7f83dd73f778678",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "am",
+            "start",
+            "-W",
+            "-n",
+            "com.supercubegame.pockettodo.v12.preview/com.supercubegame.pockettodo.MainActivity"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 264,
+          "stderr_bytes": 0,
+          "stdout_sha256": "55fd8ddf56e1c8fea4ed733bb6ca0ad6cc5800538e079c945dd46ed688b8a9c1",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "databases"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 36,
+          "stderr_bytes": 0,
+          "stdout_sha256": "6dee87047915b133a5c0bcc558e0b5909216925674cc7ce5abf44135b2111313",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "databases/pocket-v12.db"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 180224,
+          "stderr_bytes": 0,
+          "stdout_sha256": "3e73cc87ec38dd6ab170ad080ecdb4d830972f0a4feca753222e9f1d8e9bef64",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "files/media"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 65,
+          "stderr_bytes": 0,
+          "stdout_sha256": "6023e10b9b3f3c487b769af1fdb2b6654371a86728dc5ae0342b8c9e1de11dbd",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "files/media/fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 310,
+          "stderr_bytes": 0,
+          "stdout_sha256": "fec9fa80aa4fbad4bbb4cba53702bbca25ab656a6a74cbedca862b25e30e3106",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "id",
+            "-u"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 6,
+          "stderr_bytes": 0,
+          "stdout_sha256": "b426cedf0d9ff7c81bf6818cca211a4179f330db3f884754c7f83dd73f778678",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "stops": [
+        {
+          "status": "PASS",
+          "package": "com.supercubegame.pockettodo.v12.preview",
+          "force_stop_attempts": 1,
+          "probes": [
+            {
+              "args": [
+                "/usr/local/lib/android/sdk/platform-tools/adb",
+                "-s",
+                "emulator-5554",
+                "shell",
+                "-n",
+                "-T",
+                "pidof",
+                "com.supercubegame.pockettodo.v12.preview"
+              ],
+              "timeout": 10,
+              "returncode": 1,
+              "stdout": "",
+              "stderr": ""
+            }
+          ],
+          "scope": "COMMAND_ACK_AND_OBSERVED_ABSENCE_NOT_LMK",
+          "before": {
+            "args": [
+              "/usr/local/lib/android/sdk/platform-tools/adb",
+              "-s",
+              "emulator-5554",
+              "shell",
+              "-n",
+              "-T",
+              "pidof",
+              "com.supercubegame.pockettodo.v12.preview"
+            ],
+            "timeout": 10,
+            "returncode": 0,
+            "stdout": "4557\n",
+            "stderr": ""
+          },
+          "command": {
+            "args": [
+              "/usr/local/lib/android/sdk/platform-tools/adb",
+              "-s",
+              "emulator-5554",
+              "shell",
+              "-n",
+              "-T",
+              "am",
+              "force-stop",
+              "com.supercubegame.pockettodo.v12.preview"
+            ],
+            "timeout": 40,
+            "returncode": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "elapsed_seconds": 0.115852
+        },
+        {
+          "status": "PASS",
+          "package": "com.supercubegame.pockettodo.v12.preview",
+          "force_stop_attempts": 1,
+          "probes": [
+            {
+              "args": [
+                "/usr/local/lib/android/sdk/platform-tools/adb",
+                "-s",
+                "emulator-5554",
+                "shell",
+                "-n",
+                "-T",
+                "pidof",
+                "com.supercubegame.pockettodo.v12.preview"
+              ],
+              "timeout": 10,
+              "returncode": 1,
+              "stdout": "",
+              "stderr": ""
+            }
+          ],
+          "scope": "COMMAND_ACK_AND_OBSERVED_ABSENCE_NOT_LMK",
+          "before": {
+            "args": [
+              "/usr/local/lib/android/sdk/platform-tools/adb",
+              "-s",
+              "emulator-5554",
+              "shell",
+              "-n",
+              "-T",
+              "pidof",
+              "com.supercubegame.pockettodo.v12.preview"
+            ],
+            "timeout": 10,
+            "returncode": 0,
+            "stdout": "5333\n",
+            "stderr": ""
+          },
+          "command": {
+            "args": [
+              "/usr/local/lib/android/sdk/platform-tools/adb",
+              "-s",
+              "emulator-5554",
+              "shell",
+              "-n",
+              "-T",
+              "am",
+              "force-stop",
+              "com.supercubegame.pockettodo.v12.preview"
+            ],
+            "timeout": 40,
+            "returncode": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "elapsed_seconds": 0.088264
+        }
+      ],
+      "release_ready": false,
+      "durable_upgrade_ready": false,
+      "current_phone_certificate_compatible": false,
+      "baseline_input": {
+        "apk_sha256": "f508c1e10682e84a197076be4fdfb0a42e0595c7f0d98fa10126993fef121dcd",
+        "manifest_sha256": "be37bf302942b6bc1b834d31724d623e6713030d065b4df2af718187f224fa12"
+      },
+      "old_apk": {
+        "package": "com.supercubegame.pockettodo.v12.preview",
+        "version_code": 3,
+        "version_name": "1.2",
+        "min_sdk": 26,
+        "certificate": "c0f2373329a622978b9f22d7f2212ac0e131c14839af85b277ecf5fe728bf86d",
+        "sha256": "f508c1e10682e84a197076be4fdfb0a42e0595c7f0d98fa10126993fef121dcd",
+        "bytes": 9362301
+      },
+      "new_apk": {
+        "package": "com.supercubegame.pockettodo.v12.preview",
+        "version_code": 3,
+        "version_name": "1.2",
+        "min_sdk": 26,
+        "certificate": "c0f2373329a622978b9f22d7f2212ac0e131c14839af85b277ecf5fe728bf86d",
+        "sha256": "097a7b5f64554c22986f4bfbf918e9130629029578b5a054d75d641cc1122f54",
+        "bytes": 9540701
+      },
+      "transfers": [
+        {
+          "status": "PASS",
+          "method": "ADB_PULL_SINGLE_PRIMARY_EXACT_BYTES",
+          "attempts": 1,
+          "budget_seconds": 30,
+          "expected_bytes": 9362301,
+          "expected_sha256": "f508c1e10682e84a197076be4fdfb0a42e0595c7f0d98fa10126993fef121dcd",
+          "command": [
+            "/usr/local/lib/android/sdk/platform-tools/adb",
+            "-s",
+            "emulator-5554",
+            "pull",
+            "-Z",
+            "/data/app/com.supercubegame.pockettodo.v12.preview-SyN7DGbpbRMPZnNagAfYNw==/base.apk",
+            "/tmp/installed-apk-pull-6_s7vie4/base.apk"
+          ],
+          "stdin": "DEVNULL",
+          "timeout_seconds": 29.993111002999967,
+          "returncode": 0,
+          "stdout_tail": "",
+          "stderr_tail": "/data/app/com.supercubegame.pockettodo.v12.preview-SyN7DGbpbRMPZnNagAfYNw==/base.apk: 1 file pulled, 0 skipped. 87.8 MB/s (9362301 bytes in 0.102s)\n",
+          "actual_bytes": 9362301,
+          "file_bytes": 9362301,
+          "actual_sha256": "f508c1e10682e84a197076be4fdfb0a42e0595c7f0d98fa10126993fef121dcd",
+          "read_limited": false,
+          "elapsed_seconds": 0.13798843600000055
+        },
+        {
+          "status": "PASS",
+          "method": "ADB_PULL_SINGLE_PRIMARY_EXACT_BYTES",
+          "attempts": 1,
+          "budget_seconds": 30,
+          "expected_bytes": 9540701,
+          "expected_sha256": "097a7b5f64554c22986f4bfbf918e9130629029578b5a054d75d641cc1122f54",
+          "command": [
+            "/usr/local/lib/android/sdk/platform-tools/adb",
+            "-s",
+            "emulator-5554",
+            "pull",
+            "-Z",
+            "/data/app/com.supercubegame.pockettodo.v12.preview-rPd5Kq9-RuFbHEoHhKZ9JQ==/base.apk",
+            "/tmp/installed-apk-pull-n9iq28rz/base.apk"
+          ],
+          "stdin": "DEVNULL",
+          "timeout_seconds": 29.992907982999952,
+          "returncode": 0,
+          "stdout_tail": "",
+          "stderr_tail": "/data/app/com.supercubegame.pockettodo.v12.preview-rPd5Kq9-RuFbHEoHhKZ9JQ==/base.apk: 1 file pulled, 0 skipped. 180.3 MB/s (9540701 bytes in 0.050s)\n",
+          "actual_bytes": 9540701,
+          "file_bytes": 9540701,
+          "actual_sha256": "097a7b5f64554c22986f4bfbf918e9130629029578b5a054d75d641cc1122f54",
+          "read_limited": false,
+          "elapsed_seconds": 0.0711851949999982
+        }
+      ],
+      "observer": {
+        "status": "CLOSED",
+        "scope": "CI_PERSISTENT_READONLY_UI_NOT_PRODUCT_OR_ROOT_CAUSE_PROOF",
+        "nonce": "a99d2c807d804425a7491df01c514bc7",
+        "starts": 1,
+        "reads": 25,
+        "reconnects": 0,
+        "commit": "797dbd8545a6c308b80343ff59a148ebc31d09ec",
+        "run_id": "46206069467",
+        "run_attempt": "1",
+        "api": 26,
+        "dex_sha256": "0b9d89e010daaa20158309146e2f30ae338796ba4d274cf573f3750edd8a60c6",
+        "last_sequence": 25,
+        "last_xml_sha256": "f481231cc32547a6e21bc7a60d7037a548feecc91ba083a525b96ebdaf0e69be",
+        "exit_code": 0
+      },
+      "install_command": [
+        "install",
+        "-r",
+        "-t",
+        "candidate.apk"
+      ],
+      "new_observer": {
+        "status": "CLOSED",
+        "scope": "CI_PERSISTENT_READONLY_UI_NOT_PRODUCT_OR_ROOT_CAUSE_PROOF",
+        "nonce": "b3cb39dec43a42efbc428c721c91db95",
+        "starts": 1,
+        "reads": 2,
+        "reconnects": 0,
+        "commit": "797dbd8545a6c308b80343ff59a148ebc31d09ec",
+        "run_id": "46206069467",
+        "run_attempt": "1",
+        "api": 26,
+        "dex_sha256": "0b9d89e010daaa20158309146e2f30ae338796ba4d274cf573f3750edd8a60c6",
+        "last_sequence": 2,
+        "last_xml_sha256": "75117f9c2833884e9716540944a592aee1b05131e519db08b6af90e7f9aa2e2c",
+        "exit_code": 0
+      }
+    },
+    "34": {
+      "status": "PASS",
+      "scope": "REBUILT_OLD_SOURCE_SAME_FIXED_KEY_OVERWRITE_NOT_EXISTING_PHONE_CERTIFICATE",
+      "commit": "797dbd8545a6c308b80343ff59a148ebc31d09ec",
+      "run_id": "46206069467",
+      "run_attempt": "1",
+      "api": 34,
+      "old_source": "f42e88e10052a4c71e21b83aa0d4475849b807a0",
+      "labels": [
+        "old_installed_exact",
+        "ui_nonempty_fixture",
+        "before_independent_snapshot",
+        "replace_without_uninstall",
+        "new_installed_exact",
+        "immediate_state_exact",
+        "new_ui_opens",
+        "restart_state_exact"
+      ],
+      "installed": {
+        "old_apk": "f508c1e10682e84a197076be4fdfb0a42e0595c7f0d98fa10126993fef121dcd",
+        "new_apk": "097a7b5f64554c22986f4bfbf918e9130629029578b5a054d75d641cc1122f54"
+      },
+      "snapshots": {
+        "before": {
+          "database": {
+            "version": 3,
+            "schema": [
+              [
+                "index",
+                "application_package",
+                "applications",
+                "CREATE UNIQUE INDEX application_package ON applications(package_name) WHERE package_name<>''"
+              ],
+              [
+                "index",
+                "ledger_activity_day",
+                "ledger",
+                "CREATE INDEX ledger_activity_day ON ledger(activity_id,day)"
+              ],
+              [
+                "index",
+                "sqlite_autoindex_batches_1",
+                "batches",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_1",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_2",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_checkins_1",
+                "checkins",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_notes_1",
+                "field_notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_1",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_2",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_values_1",
+                "field_values",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_fields_1",
+                "fields",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_1",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_2",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_legacy_imports_1",
+                "legacy_imports",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_media_1",
+                "media",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_notes_1",
+                "notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_paths_1",
+                "paths",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_1",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_2",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_1",
+                "todos",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_2",
+                "todos",
+                null
+              ],
+              [
+                "table",
+                "activities",
+                "activities",
+                "CREATE TABLE activities(id INTEGER PRIMARY KEY CHECK(id>0),category_id INTEGER NOT NULL REFERENCES categories(id),application_id INTEGER REFERENCES applications(id),title TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "android_metadata",
+                "android_metadata",
+                "CREATE TABLE android_metadata (locale TEXT)"
+              ],
+              [
+                "table",
+                "applications",
+                "applications",
+                "CREATE TABLE applications(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL,package_name TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "batches",
+                "batches",
+                "CREATE TABLE batches(id TEXT PRIMARY KEY NOT NULL,payload BLOB NOT NULL,revision INTEGER NOT NULL,undone INTEGER NOT NULL CHECK(undone IN(0,1)))"
+              ],
+              [
+                "table",
+                "blocks",
+                "blocks",
+                "CREATE TABLE blocks(note_id TEXT NOT NULL REFERENCES notes(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),kind TEXT NOT NULL CHECK(kind IN('TEXT','IMAGE')),text TEXT NOT NULL,asset_id TEXT REFERENCES media(id),caption TEXT NOT NULL,private INTEGER NOT NULL CHECK(private IN(0,1)), original_asset_id TEXT REFERENCES media(id) CHECK(kind='IMAGE' OR original_asset_id IS NULL),PRIMARY KEY(note_id,id),UNIQUE(note_id,position),CHECK((kind='TEXT' AND asset_id IS NULL) OR (kind='IMAGE' AND asset_id IS NOT NULL)))"
+              ],
+              [
+                "table",
+                "categories",
+                "categories",
+                "CREATE TABLE categories(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL CHECK(length(trim(name))>0),position INTEGER NOT NULL CHECK(position>=0))"
+              ],
+              [
+                "table",
+                "checkins",
+                "checkins",
+                "CREATE TABLE checkins(activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('DONE','SKIPPED')),memo TEXT NOT NULL,recorded_at TEXT NOT NULL,PRIMARY KEY(activity_id,day))"
+              ],
+              [
+                "table",
+                "field_notes",
+                "field_notes",
+                "CREATE TABLE field_notes(note_id TEXT PRIMARY KEY NOT NULL REFERENCES notes(id),field_id TEXT NOT NULL REFERENCES fields(id))"
+              ],
+              [
+                "table",
+                "field_options",
+                "field_options",
+                "CREATE TABLE field_options(field_id TEXT NOT NULL REFERENCES fields(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),PRIMARY KEY(field_id,id),UNIQUE(field_id,position))"
+              ],
+              [
+                "table",
+                "field_values",
+                "field_values",
+                "CREATE TABLE field_values(activity_id INTEGER NOT NULL REFERENCES activities(id),field_id TEXT NOT NULL REFERENCES fields(id),position INTEGER NOT NULL CHECK(position>=0),value TEXT NOT NULL,PRIMARY KEY(activity_id,field_id,position))"
+              ],
+              [
+                "table",
+                "fields",
+                "fields",
+                "CREATE TABLE fields(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,type TEXT NOT NULL CHECK(type IN('TEXT','LONG_TEXT','NUMBER','DATE','SELECT','MULTI_SELECT','LINK','BOOLEAN')),archived INTEGER NOT NULL CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "ledger",
+                "ledger",
+                "CREATE TABLE ledger(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('EXPENSE','REFUND','INCOME','PLANNED')),cents INTEGER NOT NULL CHECK(cents>=0),memo TEXT NOT NULL,batch_id TEXT NOT NULL REFERENCES batches(id),position INTEGER NOT NULL CHECK(position>=0),UNIQUE(batch_id,position))"
+              ],
+              [
+                "table",
+                "legacy_imports",
+                "legacy_imports",
+                "CREATE TABLE legacy_imports(source_id TEXT PRIMARY KEY NOT NULL,item_count INTEGER NOT NULL CHECK(item_count>=0))"
+              ],
+              [
+                "table",
+                "media",
+                "media",
+                "CREATE TABLE media(id TEXT PRIMARY KEY NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>0))"
+              ],
+              [
+                "table",
+                "notes",
+                "notes",
+                "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),title TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "paths",
+                "paths",
+                "CREATE TABLE paths(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,position))"
+              ],
+              [
+                "table",
+                "revision",
+                "revision",
+                "CREATE TABLE revision(id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL CHECK(value>=0))"
+              ],
+              [
+                "table",
+                "tags",
+                "tags",
+                "CREATE TABLE tags(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,text),UNIQUE(activity_id,position))"
+              ],
+              [
+                "table",
+                "todos",
+                "todos",
+                "CREATE TABLE todos(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL CHECK(length(trim(title))>0),done INTEGER NOT NULL CHECK(done IN(0,1)),position INTEGER NOT NULL CHECK(position>=0) UNIQUE)"
+              ]
+            ],
+            "tables": {
+              "activities": {
+                "columns": [
+                  "id",
+                  "id",
+                  "category_id",
+                  "application_id",
+                  "title",
+                  "archived"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "android_metadata": {
+                "columns": [
+                  "rowid",
+                  "locale"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "en_US"
+                    ]
+                  ]
+                ]
+              },
+              "applications": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "package_name"
+                ],
+                "rows": []
+              },
+              "batches": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "payload",
+                  "revision",
+                  "undone"
+                ],
+                "rows": []
+              },
+              "blocks": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "id",
+                  "position",
+                  "kind",
+                  "text",
+                  "asset_id",
+                  "caption",
+                  "private",
+                  "original_asset_id"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "b3248ad1-fa1e-4f3a-a01d-323d2289c40c"
+                    ],
+                    [
+                      "text",
+                      "2c1fca0f-0b30-4f31-b22e-bbc3433c816f"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "text",
+                      "TEXT"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_text"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ],
+                  [
+                    [
+                      "integer",
+                      "2"
+                    ],
+                    [
+                      "text",
+                      "b3248ad1-fa1e-4f3a-a01d-323d2289c40c"
+                    ],
+                    [
+                      "text",
+                      "cb2bba67-7a3f-46aa-9095-fe492fa82958"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "IMAGE"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "text",
+                      "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ]
+                ]
+              },
+              "categories": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_category"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "checkins": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "day",
+                  "status",
+                  "memo",
+                  "recorded_at"
+                ],
+                "rows": []
+              },
+              "field_notes": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "field_id"
+                ],
+                "rows": []
+              },
+              "field_options": {
+                "columns": [
+                  "rowid",
+                  "field_id",
+                  "id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "field_values": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "field_id",
+                  "position",
+                  "value"
+                ],
+                "rows": []
+              },
+              "fields": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "name",
+                  "type",
+                  "archived"
+                ],
+                "rows": []
+              },
+              "ledger": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "day",
+                  "kind",
+                  "cents",
+                  "memo",
+                  "batch_id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "legacy_imports": {
+                "columns": [
+                  "rowid",
+                  "source_id",
+                  "item_count"
+                ],
+                "rows": []
+              },
+              "media": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "mime",
+                  "bytes"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8"
+                    ],
+                    [
+                      "text",
+                      "image/png"
+                    ],
+                    [
+                      "integer",
+                      "323"
+                    ]
+                  ]
+                ]
+              },
+              "notes": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "title"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "b3248ad1-fa1e-4f3a-a01d-323d2289c40c"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ]
+                  ]
+                ]
+              },
+              "paths": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "revision": {
+                "columns": [
+                  "id",
+                  "id",
+                  "value"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "7"
+                    ]
+                  ]
+                ]
+              },
+              "tags": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "todos": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "title",
+                  "done",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "c4579f54-0a31-48dd-8c4a-32b3361b2899"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_todo"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              }
+            }
+          },
+          "media": {
+            "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8": {
+              "bytes": 323,
+              "base64": "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAAAXNSR0IArs4c6QAAAARzQklUCAgICHwIZIgAAADtSURBVHic7dFBEcAgAMAwwAnKsIH7ISOPNQp617nv+UaYpQP+rgFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQB7bqQCt5KgwOEAAAAASUVORK5CYII="
+            }
+          },
+          "uid": "10192"
+        },
+        "immediate": {
+          "database": {
+            "version": 3,
+            "schema": [
+              [
+                "index",
+                "application_package",
+                "applications",
+                "CREATE UNIQUE INDEX application_package ON applications(package_name) WHERE package_name<>''"
+              ],
+              [
+                "index",
+                "ledger_activity_day",
+                "ledger",
+                "CREATE INDEX ledger_activity_day ON ledger(activity_id,day)"
+              ],
+              [
+                "index",
+                "sqlite_autoindex_batches_1",
+                "batches",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_1",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_2",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_checkins_1",
+                "checkins",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_notes_1",
+                "field_notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_1",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_2",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_values_1",
+                "field_values",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_fields_1",
+                "fields",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_1",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_2",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_legacy_imports_1",
+                "legacy_imports",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_media_1",
+                "media",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_notes_1",
+                "notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_paths_1",
+                "paths",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_1",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_2",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_1",
+                "todos",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_2",
+                "todos",
+                null
+              ],
+              [
+                "table",
+                "activities",
+                "activities",
+                "CREATE TABLE activities(id INTEGER PRIMARY KEY CHECK(id>0),category_id INTEGER NOT NULL REFERENCES categories(id),application_id INTEGER REFERENCES applications(id),title TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "android_metadata",
+                "android_metadata",
+                "CREATE TABLE android_metadata (locale TEXT)"
+              ],
+              [
+                "table",
+                "applications",
+                "applications",
+                "CREATE TABLE applications(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL,package_name TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "batches",
+                "batches",
+                "CREATE TABLE batches(id TEXT PRIMARY KEY NOT NULL,payload BLOB NOT NULL,revision INTEGER NOT NULL,undone INTEGER NOT NULL CHECK(undone IN(0,1)))"
+              ],
+              [
+                "table",
+                "blocks",
+                "blocks",
+                "CREATE TABLE blocks(note_id TEXT NOT NULL REFERENCES notes(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),kind TEXT NOT NULL CHECK(kind IN('TEXT','IMAGE')),text TEXT NOT NULL,asset_id TEXT REFERENCES media(id),caption TEXT NOT NULL,private INTEGER NOT NULL CHECK(private IN(0,1)), original_asset_id TEXT REFERENCES media(id) CHECK(kind='IMAGE' OR original_asset_id IS NULL),PRIMARY KEY(note_id,id),UNIQUE(note_id,position),CHECK((kind='TEXT' AND asset_id IS NULL) OR (kind='IMAGE' AND asset_id IS NOT NULL)))"
+              ],
+              [
+                "table",
+                "categories",
+                "categories",
+                "CREATE TABLE categories(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL CHECK(length(trim(name))>0),position INTEGER NOT NULL CHECK(position>=0))"
+              ],
+              [
+                "table",
+                "checkins",
+                "checkins",
+                "CREATE TABLE checkins(activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('DONE','SKIPPED')),memo TEXT NOT NULL,recorded_at TEXT NOT NULL,PRIMARY KEY(activity_id,day))"
+              ],
+              [
+                "table",
+                "field_notes",
+                "field_notes",
+                "CREATE TABLE field_notes(note_id TEXT PRIMARY KEY NOT NULL REFERENCES notes(id),field_id TEXT NOT NULL REFERENCES fields(id))"
+              ],
+              [
+                "table",
+                "field_options",
+                "field_options",
+                "CREATE TABLE field_options(field_id TEXT NOT NULL REFERENCES fields(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),PRIMARY KEY(field_id,id),UNIQUE(field_id,position))"
+              ],
+              [
+                "table",
+                "field_values",
+                "field_values",
+                "CREATE TABLE field_values(activity_id INTEGER NOT NULL REFERENCES activities(id),field_id TEXT NOT NULL REFERENCES fields(id),position INTEGER NOT NULL CHECK(position>=0),value TEXT NOT NULL,PRIMARY KEY(activity_id,field_id,position))"
+              ],
+              [
+                "table",
+                "fields",
+                "fields",
+                "CREATE TABLE fields(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,type TEXT NOT NULL CHECK(type IN('TEXT','LONG_TEXT','NUMBER','DATE','SELECT','MULTI_SELECT','LINK','BOOLEAN')),archived INTEGER NOT NULL CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "ledger",
+                "ledger",
+                "CREATE TABLE ledger(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('EXPENSE','REFUND','INCOME','PLANNED')),cents INTEGER NOT NULL CHECK(cents>=0),memo TEXT NOT NULL,batch_id TEXT NOT NULL REFERENCES batches(id),position INTEGER NOT NULL CHECK(position>=0),UNIQUE(batch_id,position))"
+              ],
+              [
+                "table",
+                "legacy_imports",
+                "legacy_imports",
+                "CREATE TABLE legacy_imports(source_id TEXT PRIMARY KEY NOT NULL,item_count INTEGER NOT NULL CHECK(item_count>=0))"
+              ],
+              [
+                "table",
+                "media",
+                "media",
+                "CREATE TABLE media(id TEXT PRIMARY KEY NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>0))"
+              ],
+              [
+                "table",
+                "notes",
+                "notes",
+                "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),title TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "paths",
+                "paths",
+                "CREATE TABLE paths(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,position))"
+              ],
+              [
+                "table",
+                "revision",
+                "revision",
+                "CREATE TABLE revision(id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL CHECK(value>=0))"
+              ],
+              [
+                "table",
+                "tags",
+                "tags",
+                "CREATE TABLE tags(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,text),UNIQUE(activity_id,position))"
+              ],
+              [
+                "table",
+                "todos",
+                "todos",
+                "CREATE TABLE todos(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL CHECK(length(trim(title))>0),done INTEGER NOT NULL CHECK(done IN(0,1)),position INTEGER NOT NULL CHECK(position>=0) UNIQUE)"
+              ]
+            ],
+            "tables": {
+              "activities": {
+                "columns": [
+                  "id",
+                  "id",
+                  "category_id",
+                  "application_id",
+                  "title",
+                  "archived"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "android_metadata": {
+                "columns": [
+                  "rowid",
+                  "locale"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "en_US"
+                    ]
+                  ]
+                ]
+              },
+              "applications": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "package_name"
+                ],
+                "rows": []
+              },
+              "batches": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "payload",
+                  "revision",
+                  "undone"
+                ],
+                "rows": []
+              },
+              "blocks": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "id",
+                  "position",
+                  "kind",
+                  "text",
+                  "asset_id",
+                  "caption",
+                  "private",
+                  "original_asset_id"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "b3248ad1-fa1e-4f3a-a01d-323d2289c40c"
+                    ],
+                    [
+                      "text",
+                      "2c1fca0f-0b30-4f31-b22e-bbc3433c816f"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "text",
+                      "TEXT"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_text"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ],
+                  [
+                    [
+                      "integer",
+                      "2"
+                    ],
+                    [
+                      "text",
+                      "b3248ad1-fa1e-4f3a-a01d-323d2289c40c"
+                    ],
+                    [
+                      "text",
+                      "cb2bba67-7a3f-46aa-9095-fe492fa82958"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "IMAGE"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "text",
+                      "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ]
+                ]
+              },
+              "categories": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_category"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "checkins": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "day",
+                  "status",
+                  "memo",
+                  "recorded_at"
+                ],
+                "rows": []
+              },
+              "field_notes": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "field_id"
+                ],
+                "rows": []
+              },
+              "field_options": {
+                "columns": [
+                  "rowid",
+                  "field_id",
+                  "id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "field_values": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "field_id",
+                  "position",
+                  "value"
+                ],
+                "rows": []
+              },
+              "fields": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "name",
+                  "type",
+                  "archived"
+                ],
+                "rows": []
+              },
+              "ledger": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "day",
+                  "kind",
+                  "cents",
+                  "memo",
+                  "batch_id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "legacy_imports": {
+                "columns": [
+                  "rowid",
+                  "source_id",
+                  "item_count"
+                ],
+                "rows": []
+              },
+              "media": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "mime",
+                  "bytes"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8"
+                    ],
+                    [
+                      "text",
+                      "image/png"
+                    ],
+                    [
+                      "integer",
+                      "323"
+                    ]
+                  ]
+                ]
+              },
+              "notes": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "title"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "b3248ad1-fa1e-4f3a-a01d-323d2289c40c"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ]
+                  ]
+                ]
+              },
+              "paths": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "revision": {
+                "columns": [
+                  "id",
+                  "id",
+                  "value"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "7"
+                    ]
+                  ]
+                ]
+              },
+              "tags": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "todos": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "title",
+                  "done",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "c4579f54-0a31-48dd-8c4a-32b3361b2899"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_todo"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              }
+            }
+          },
+          "media": {
+            "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8": {
+              "bytes": 323,
+              "base64": "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAAAXNSR0IArs4c6QAAAARzQklUCAgICHwIZIgAAADtSURBVHic7dFBEcAgAMAwwAnKsIH7ISOPNQp617nv+UaYpQP+rgFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQB7bqQCt5KgwOEAAAAASUVORK5CYII="
+            }
+          },
+          "uid": "10192"
+        },
+        "restart": {
+          "database": {
+            "version": 3,
+            "schema": [
+              [
+                "index",
+                "application_package",
+                "applications",
+                "CREATE UNIQUE INDEX application_package ON applications(package_name) WHERE package_name<>''"
+              ],
+              [
+                "index",
+                "ledger_activity_day",
+                "ledger",
+                "CREATE INDEX ledger_activity_day ON ledger(activity_id,day)"
+              ],
+              [
+                "index",
+                "sqlite_autoindex_batches_1",
+                "batches",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_1",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_blocks_2",
+                "blocks",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_checkins_1",
+                "checkins",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_notes_1",
+                "field_notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_1",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_options_2",
+                "field_options",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_field_values_1",
+                "field_values",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_fields_1",
+                "fields",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_1",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_ledger_2",
+                "ledger",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_legacy_imports_1",
+                "legacy_imports",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_media_1",
+                "media",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_notes_1",
+                "notes",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_paths_1",
+                "paths",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_1",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_tags_2",
+                "tags",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_1",
+                "todos",
+                null
+              ],
+              [
+                "index",
+                "sqlite_autoindex_todos_2",
+                "todos",
+                null
+              ],
+              [
+                "table",
+                "activities",
+                "activities",
+                "CREATE TABLE activities(id INTEGER PRIMARY KEY CHECK(id>0),category_id INTEGER NOT NULL REFERENCES categories(id),application_id INTEGER REFERENCES applications(id),title TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "android_metadata",
+                "android_metadata",
+                "CREATE TABLE android_metadata (locale TEXT)"
+              ],
+              [
+                "table",
+                "applications",
+                "applications",
+                "CREATE TABLE applications(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL,package_name TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "batches",
+                "batches",
+                "CREATE TABLE batches(id TEXT PRIMARY KEY NOT NULL,payload BLOB NOT NULL,revision INTEGER NOT NULL,undone INTEGER NOT NULL CHECK(undone IN(0,1)))"
+              ],
+              [
+                "table",
+                "blocks",
+                "blocks",
+                "CREATE TABLE blocks(note_id TEXT NOT NULL REFERENCES notes(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),kind TEXT NOT NULL CHECK(kind IN('TEXT','IMAGE')),text TEXT NOT NULL,asset_id TEXT REFERENCES media(id),caption TEXT NOT NULL,private INTEGER NOT NULL CHECK(private IN(0,1)), original_asset_id TEXT REFERENCES media(id) CHECK(kind='IMAGE' OR original_asset_id IS NULL),PRIMARY KEY(note_id,id),UNIQUE(note_id,position),CHECK((kind='TEXT' AND asset_id IS NULL) OR (kind='IMAGE' AND asset_id IS NOT NULL)))"
+              ],
+              [
+                "table",
+                "categories",
+                "categories",
+                "CREATE TABLE categories(id INTEGER PRIMARY KEY CHECK(id>0),name TEXT NOT NULL CHECK(length(trim(name))>0),position INTEGER NOT NULL CHECK(position>=0))"
+              ],
+              [
+                "table",
+                "checkins",
+                "checkins",
+                "CREATE TABLE checkins(activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN('DONE','SKIPPED')),memo TEXT NOT NULL,recorded_at TEXT NOT NULL,PRIMARY KEY(activity_id,day))"
+              ],
+              [
+                "table",
+                "field_notes",
+                "field_notes",
+                "CREATE TABLE field_notes(note_id TEXT PRIMARY KEY NOT NULL REFERENCES notes(id),field_id TEXT NOT NULL REFERENCES fields(id))"
+              ],
+              [
+                "table",
+                "field_options",
+                "field_options",
+                "CREATE TABLE field_options(field_id TEXT NOT NULL REFERENCES fields(id),id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),PRIMARY KEY(field_id,id),UNIQUE(field_id,position))"
+              ],
+              [
+                "table",
+                "field_values",
+                "field_values",
+                "CREATE TABLE field_values(activity_id INTEGER NOT NULL REFERENCES activities(id),field_id TEXT NOT NULL REFERENCES fields(id),position INTEGER NOT NULL CHECK(position>=0),value TEXT NOT NULL,PRIMARY KEY(activity_id,field_id,position))"
+              ],
+              [
+                "table",
+                "fields",
+                "fields",
+                "CREATE TABLE fields(id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,type TEXT NOT NULL CHECK(type IN('TEXT','LONG_TEXT','NUMBER','DATE','SELECT','MULTI_SELECT','LINK','BOOLEAN')),archived INTEGER NOT NULL CHECK(archived IN(0,1)))"
+              ],
+              [
+                "table",
+                "ledger",
+                "ledger",
+                "CREATE TABLE ledger(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),day TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('EXPENSE','REFUND','INCOME','PLANNED')),cents INTEGER NOT NULL CHECK(cents>=0),memo TEXT NOT NULL,batch_id TEXT NOT NULL REFERENCES batches(id),position INTEGER NOT NULL CHECK(position>=0),UNIQUE(batch_id,position))"
+              ],
+              [
+                "table",
+                "legacy_imports",
+                "legacy_imports",
+                "CREATE TABLE legacy_imports(source_id TEXT PRIMARY KEY NOT NULL,item_count INTEGER NOT NULL CHECK(item_count>=0))"
+              ],
+              [
+                "table",
+                "media",
+                "media",
+                "CREATE TABLE media(id TEXT PRIMARY KEY NOT NULL,mime TEXT NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>0))"
+              ],
+              [
+                "table",
+                "notes",
+                "notes",
+                "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,activity_id INTEGER NOT NULL REFERENCES activities(id),title TEXT NOT NULL)"
+              ],
+              [
+                "table",
+                "paths",
+                "paths",
+                "CREATE TABLE paths(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,position))"
+              ],
+              [
+                "table",
+                "revision",
+                "revision",
+                "CREATE TABLE revision(id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL CHECK(value>=0))"
+              ],
+              [
+                "table",
+                "tags",
+                "tags",
+                "CREATE TABLE tags(activity_id INTEGER NOT NULL REFERENCES activities(id),position INTEGER NOT NULL CHECK(position>=0),text TEXT NOT NULL,PRIMARY KEY(activity_id,text),UNIQUE(activity_id,position))"
+              ],
+              [
+                "table",
+                "todos",
+                "todos",
+                "CREATE TABLE todos(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL CHECK(length(trim(title))>0),done INTEGER NOT NULL CHECK(done IN(0,1)),position INTEGER NOT NULL CHECK(position>=0) UNIQUE)"
+              ]
+            ],
+            "tables": {
+              "activities": {
+                "columns": [
+                  "id",
+                  "id",
+                  "category_id",
+                  "application_id",
+                  "title",
+                  "archived"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "android_metadata": {
+                "columns": [
+                  "rowid",
+                  "locale"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "en_US"
+                    ]
+                  ]
+                ]
+              },
+              "applications": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "package_name"
+                ],
+                "rows": []
+              },
+              "batches": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "payload",
+                  "revision",
+                  "undone"
+                ],
+                "rows": []
+              },
+              "blocks": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "id",
+                  "position",
+                  "kind",
+                  "text",
+                  "asset_id",
+                  "caption",
+                  "private",
+                  "original_asset_id"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "b3248ad1-fa1e-4f3a-a01d-323d2289c40c"
+                    ],
+                    [
+                      "text",
+                      "2c1fca0f-0b30-4f31-b22e-bbc3433c816f"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "text",
+                      "TEXT"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_text"
+                    ],
+                    [
+                      "null",
+                      null
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ],
+                  [
+                    [
+                      "integer",
+                      "2"
+                    ],
+                    [
+                      "text",
+                      "b3248ad1-fa1e-4f3a-a01d-323d2289c40c"
+                    ],
+                    [
+                      "text",
+                      "cb2bba67-7a3f-46aa-9095-fe492fa82958"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "IMAGE"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "text",
+                      "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8"
+                    ],
+                    [
+                      "text",
+                      ""
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "null",
+                      null
+                    ]
+                  ]
+                ]
+              },
+              "categories": {
+                "columns": [
+                  "id",
+                  "id",
+                  "name",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_category"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              },
+              "checkins": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "day",
+                  "status",
+                  "memo",
+                  "recorded_at"
+                ],
+                "rows": []
+              },
+              "field_notes": {
+                "columns": [
+                  "rowid",
+                  "note_id",
+                  "field_id"
+                ],
+                "rows": []
+              },
+              "field_options": {
+                "columns": [
+                  "rowid",
+                  "field_id",
+                  "id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "field_values": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "field_id",
+                  "position",
+                  "value"
+                ],
+                "rows": []
+              },
+              "fields": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "name",
+                  "type",
+                  "archived"
+                ],
+                "rows": []
+              },
+              "ledger": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "day",
+                  "kind",
+                  "cents",
+                  "memo",
+                  "batch_id",
+                  "position"
+                ],
+                "rows": []
+              },
+              "legacy_imports": {
+                "columns": [
+                  "rowid",
+                  "source_id",
+                  "item_count"
+                ],
+                "rows": []
+              },
+              "media": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "mime",
+                  "bytes"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8"
+                    ],
+                    [
+                      "text",
+                      "image/png"
+                    ],
+                    [
+                      "integer",
+                      "323"
+                    ]
+                  ]
+                ]
+              },
+              "notes": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "activity_id",
+                  "title"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "b3248ad1-fa1e-4f3a-a01d-323d2289c40c"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_activity"
+                    ]
+                  ]
+                ]
+              },
+              "paths": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "revision": {
+                "columns": [
+                  "id",
+                  "id",
+                  "value"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "integer",
+                      "7"
+                    ]
+                  ]
+                ]
+              },
+              "tags": {
+                "columns": [
+                  "rowid",
+                  "activity_id",
+                  "position",
+                  "text"
+                ],
+                "rows": []
+              },
+              "todos": {
+                "columns": [
+                  "rowid",
+                  "id",
+                  "title",
+                  "done",
+                  "position"
+                ],
+                "rows": [
+                  [
+                    [
+                      "integer",
+                      "1"
+                    ],
+                    [
+                      "text",
+                      "c4579f54-0a31-48dd-8c4a-32b3361b2899"
+                    ],
+                    [
+                      "text",
+                      "Upgrade_keep_todo"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ],
+                    [
+                      "integer",
+                      "0"
+                    ]
+                  ]
+                ]
+              }
+            }
+          },
+          "media": {
+            "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8": {
+              "bytes": 323,
+              "base64": "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAAAXNSR0IArs4c6QAAAARzQklUCAgICHwIZIgAAADtSURBVHic7dFBEcAgAMAwwAnKsIH7ISOPNQp617nv+UaYpQP+rgFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQB7bqQCt5KgwOEAAAAASUVORK5CYII="
+            }
+          },
+          "uid": "10192"
+        }
+      },
+      "commands": [
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "getprop",
+            "ro.kernel.qemu"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 2,
+          "stderr_bytes": 0,
+          "stdout_sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "pm",
+            "list",
+            "packages",
+            "com.supercubegame.pockettodo.v12.preview"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "install",
+            "-t",
+            "upgrade-input/legacy.apk"
+          ],
+          "timeout": 120,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 36,
+          "stderr_bytes": 0,
+          "stdout_sha256": "781a31c82430c97897af612ece5e0ca2205e301cb5ff121ce2660541ea5182c7",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "pm",
+            "path",
+            "com.supercubegame.pockettodo.v12.preview"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 120,
+          "stderr_bytes": 0,
+          "stdout_sha256": "b3b3549f2e410d0b62b1f6702955593aca39e0eeffa24d83036108982a05510e",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "am",
+            "start",
+            "-W",
+            "-n",
+            "com.supercubegame.pockettodo.v12.preview/com.supercubegame.pockettodo.MainActivity"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 270,
+          "stderr_bytes": 0,
+          "stdout_sha256": "79579842ee00ccffcd013357f4b5b836e3d9d542895a2c992e2e1bea86463876",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "126",
+            "550"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "text",
+            "Upgrade_keep_todo"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "268",
+            "315"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "159",
+            "604"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "65",
+            "207"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "160",
+            "315"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "text",
+            "Upgrade_category"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "252",
+            "277"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "62",
+            "320"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "160",
+            "315"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "text",
+            "Upgrade_activity"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "252",
+            "277"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "160",
+            "368"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "160",
+            "495"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "89",
+            "276"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "160",
+            "315"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "text",
+            "Upgrade_keep_text"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "252",
+            "297"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "231",
+            "274"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "input",
+            "tap",
+            "245",
+            "420"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 0,
+          "stderr_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "databases"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 50,
+          "stderr_bytes": 0,
+          "stdout_sha256": "5691153cc8b53999ad12e62048227e38a599cdb8df24c34ea192df5d6e31348c",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "databases/pocket-v12.db"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 4096,
+          "stderr_bytes": 0,
+          "stdout_sha256": "f8046fb6523b685349e4ceaa5b63d5653f3d4d9bc0291dd9546056bfabd76205",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "databases/pocket-v12.db-wal"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 284312,
+          "stderr_bytes": 0,
+          "stdout_sha256": "cf776b951168f54102fc7ab306609646157422f995e91e70c46a9130fe441d31",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "files/media"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 65,
+          "stderr_bytes": 0,
+          "stdout_sha256": "6a0d6bd57a233b56c7d266ad79eab9165f1953f3d62be729bd745502fee625e8",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "files/media/8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 323,
+          "stderr_bytes": 0,
+          "stdout_sha256": "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "id",
+            "-u"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 6,
+          "stderr_bytes": 0,
+          "stdout_sha256": "a5aa70110f593ad456778a8896bfbf0f1748ff500d3c783c4a05c094430392af",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "install",
+            "-r",
+            "-t",
+            "upgrade-evidence/candidate.apk"
+          ],
+          "timeout": 120,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 36,
+          "stderr_bytes": 0,
+          "stdout_sha256": "781a31c82430c97897af612ece5e0ca2205e301cb5ff121ce2660541ea5182c7",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "pm",
+            "path",
+            "com.supercubegame.pockettodo.v12.preview"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 120,
+          "stderr_bytes": 0,
+          "stdout_sha256": "204af3bb3887d853d0565817840f695479d1427490d4734680c7d9f34071c6a8",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "databases"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 50,
+          "stderr_bytes": 0,
+          "stdout_sha256": "5691153cc8b53999ad12e62048227e38a599cdb8df24c34ea192df5d6e31348c",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "databases/pocket-v12.db"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 4096,
+          "stderr_bytes": 0,
+          "stdout_sha256": "f8046fb6523b685349e4ceaa5b63d5653f3d4d9bc0291dd9546056bfabd76205",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "databases/pocket-v12.db-wal"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 284312,
+          "stderr_bytes": 0,
+          "stdout_sha256": "cf776b951168f54102fc7ab306609646157422f995e91e70c46a9130fe441d31",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "files/media"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 65,
+          "stderr_bytes": 0,
+          "stdout_sha256": "6a0d6bd57a233b56c7d266ad79eab9165f1953f3d62be729bd745502fee625e8",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "files/media/8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 323,
+          "stderr_bytes": 0,
+          "stdout_sha256": "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "id",
+            "-u"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 6,
+          "stderr_bytes": 0,
+          "stdout_sha256": "a5aa70110f593ad456778a8896bfbf0f1748ff500d3c783c4a05c094430392af",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "am",
+            "start",
+            "-W",
+            "-n",
+            "com.supercubegame.pockettodo.v12.preview/com.supercubegame.pockettodo.MainActivity"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 268,
+          "stderr_bytes": 0,
+          "stdout_sha256": "7f0013b1a66d52bab07df2725b8b909aeeb53cd525a84cd377854f792ac82456",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "databases"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 36,
+          "stderr_bytes": 0,
+          "stdout_sha256": "6dee87047915b133a5c0bcc558e0b5909216925674cc7ce5abf44135b2111313",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "databases/pocket-v12.db"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 180224,
+          "stderr_bytes": 0,
+          "stdout_sha256": "8b8b652412a3e03823986f27ef5eb0ffa4678f31be67fa50dd7be637beffab83",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "ls",
+            "files/media"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 65,
+          "stderr_bytes": 0,
+          "stdout_sha256": "6a0d6bd57a233b56c7d266ad79eab9165f1953f3d62be729bd745502fee625e8",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "exec-out",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "cat",
+            "files/media/8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 323,
+          "stderr_bytes": 0,
+          "stdout_sha256": "8880b1c84ddbdca3c4473711900fe94e549356071c7d054f9585c1e2178d64b8",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "args": [
+            "shell",
+            "-n",
+            "-T",
+            "run-as",
+            "com.supercubegame.pockettodo.v12.preview",
+            "id",
+            "-u"
+          ],
+          "timeout": 40,
+          "attempts": 1,
+          "returncode": 0,
+          "stdout_bytes": 6,
+          "stderr_bytes": 0,
+          "stdout_sha256": "a5aa70110f593ad456778a8896bfbf0f1748ff500d3c783c4a05c094430392af",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "stops": [
+        {
+          "status": "PASS",
+          "package": "com.supercubegame.pockettodo.v12.preview",
+          "force_stop_attempts": 1,
+          "probes": [
+            {
+              "args": [
+                "/usr/local/lib/android/sdk/platform-tools/adb",
+                "-s",
+                "emulator-5554",
+                "shell",
+                "-n",
+                "-T",
+                "pidof",
+                "com.supercubegame.pockettodo.v12.preview"
+              ],
+              "timeout": 10,
+              "returncode": 1,
+              "stdout": "",
+              "stderr": ""
+            }
+          ],
+          "scope": "COMMAND_ACK_AND_OBSERVED_ABSENCE_NOT_LMK",
+          "before": {
+            "args": [
+              "/usr/local/lib/android/sdk/platform-tools/adb",
+              "-s",
+              "emulator-5554",
+              "shell",
+              "-n",
+              "-T",
+              "pidof",
+              "com.supercubegame.pockettodo.v12.preview"
+            ],
+            "timeout": 10,
+            "returncode": 0,
+            "stdout": "3111\n",
+            "stderr": ""
+          },
+          "command": {
+            "args": [
+              "/usr/local/lib/android/sdk/platform-tools/adb",
+              "-s",
+              "emulator-5554",
+              "shell",
+              "-n",
+              "-T",
+              "am",
+              "force-stop",
+              "com.supercubegame.pockettodo.v12.preview"
+            ],
+            "timeout": 40,
+            "returncode": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "elapsed_seconds": 0.148954
+        },
+        {
+          "status": "PASS",
+          "package": "com.supercubegame.pockettodo.v12.preview",
+          "force_stop_attempts": 1,
+          "probes": [
+            {
+              "args": [
+                "/usr/local/lib/android/sdk/platform-tools/adb",
+                "-s",
+                "emulator-5554",
+                "shell",
+                "-n",
+                "-T",
+                "pidof",
+                "com.supercubegame.pockettodo.v12.preview"
+              ],
+              "timeout": 10,
+              "returncode": 1,
+              "stdout": "",
+              "stderr": ""
+            }
+          ],
+          "scope": "COMMAND_ACK_AND_OBSERVED_ABSENCE_NOT_LMK",
+          "before": {
+            "args": [
+              "/usr/local/lib/android/sdk/platform-tools/adb",
+              "-s",
+              "emulator-5554",
+              "shell",
+              "-n",
+              "-T",
+              "pidof",
+              "com.supercubegame.pockettodo.v12.preview"
+            ],
+            "timeout": 10,
+            "returncode": 0,
+            "stdout": "5709\n",
+            "stderr": ""
+          },
+          "command": {
+            "args": [
+              "/usr/local/lib/android/sdk/platform-tools/adb",
+              "-s",
+              "emulator-5554",
+              "shell",
+              "-n",
+              "-T",
+              "am",
+              "force-stop",
+              "com.supercubegame.pockettodo.v12.preview"
+            ],
+            "timeout": 40,
+            "returncode": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "elapsed_seconds": 0.107943
+        }
+      ],
+      "release_ready": false,
+      "durable_upgrade_ready": false,
+      "current_phone_certificate_compatible": false,
+      "baseline_input": {
+        "apk_sha256": "f508c1e10682e84a197076be4fdfb0a42e0595c7f0d98fa10126993fef121dcd",
+        "manifest_sha256": "be37bf302942b6bc1b834d31724d623e6713030d065b4df2af718187f224fa12"
+      },
+      "old_apk": {
+        "package": "com.supercubegame.pockettodo.v12.preview",
+        "version_code": 3,
+        "version_name": "1.2",
+        "min_sdk": 26,
+        "certificate": "c0f2373329a622978b9f22d7f2212ac0e131c14839af85b277ecf5fe728bf86d",
+        "sha256": "f508c1e10682e84a197076be4fdfb0a42e0595c7f0d98fa10126993fef121dcd",
+        "bytes": 9362301
+      },
+      "new_apk": {
+        "package": "com.supercubegame.pockettodo.v12.preview",
+        "version_code": 3,
+        "version_name": "1.2",
+        "min_sdk": 26,
+        "certificate": "c0f2373329a622978b9f22d7f2212ac0e131c14839af85b277ecf5fe728bf86d",
+        "sha256": "097a7b5f64554c22986f4bfbf918e9130629029578b5a054d75d641cc1122f54",
+        "bytes": 9540701
+      },
+      "transfers": [
+        {
+          "status": "PASS",
+          "method": "ADB_PULL_SINGLE_PRIMARY_EXACT_BYTES",
+          "attempts": 1,
+          "budget_seconds": 30,
+          "expected_bytes": 9362301,
+          "expected_sha256": "f508c1e10682e84a197076be4fdfb0a42e0595c7f0d98fa10126993fef121dcd",
+          "command": [
+            "/usr/local/lib/android/sdk/platform-tools/adb",
+            "-s",
+            "emulator-5554",
+            "pull",
+            "-Z",
+            "/data/app/~~av5KhDTfzpb5QEp0STA8PQ==/com.supercubegame.pockettodo.v12.preview-_vpDgEnuCsAUupa92F6NZQ==/base.apk",
+            "/tmp/installed-apk-pull-0zc_55ok/base.apk"
+          ],
+          "stdin": "DEVNULL",
+          "timeout_seconds": 29.992504618999988,
+          "returncode": 0,
+          "stdout_tail": "",
+          "stderr_tail": "/data/app/~~av5KhDTfzpb5QEp0STA8PQ==/com.supercubegame.pockettodo.v12.preview-_vpDgEnuCsAUupa92F6NZQ==/base.apk: 1 file pulled, 0 skipped. 288.4 MB/s (9362301 bytes in 0.031s)\n",
+          "actual_bytes": 9362301,
+          "file_bytes": 9362301,
+          "actual_sha256": "f508c1e10682e84a197076be4fdfb0a42e0595c7f0d98fa10126993fef121dcd",
+          "read_limited": false,
+          "elapsed_seconds": 0.06594102099998622
+        },
+        {
+          "status": "PASS",
+          "method": "ADB_PULL_SINGLE_PRIMARY_EXACT_BYTES",
+          "attempts": 1,
+          "budget_seconds": 30,
+          "expected_bytes": 9540701,
+          "expected_sha256": "097a7b5f64554c22986f4bfbf918e9130629029578b5a054d75d641cc1122f54",
+          "command": [
+            "/usr/local/lib/android/sdk/platform-tools/adb",
+            "-s",
+            "emulator-5554",
+            "pull",
+            "-Z",
+            "/data/app/~~IvVyjJj9ADAy6gfG-WWjIw==/com.supercubegame.pockettodo.v12.preview-foltNhD1ALaUQjCrUiSx7w==/base.apk",
+            "/tmp/installed-apk-pull-zey9zm4n/base.apk"
+          ],
+          "stdin": "DEVNULL",
+          "timeout_seconds": 29.989269164999996,
+          "returncode": 0,
+          "stdout_tail": "",
+          "stderr_tail": "/data/app/~~IvVyjJj9ADAy6gfG-WWjIw==/com.supercubegame.pockettodo.v12.preview-foltNhD1ALaUQjCrUiSx7w==/base.apk: 1 file pulled, 0 skipped. 134.0 MB/s (9540701 bytes in 0.068s)\n",
+          "actual_bytes": 9540701,
+          "file_bytes": 9540701,
+          "actual_sha256": "097a7b5f64554c22986f4bfbf918e9130629029578b5a054d75d641cc1122f54",
+          "read_limited": false,
+          "elapsed_seconds": 0.10194382999998197
+        }
+      ],
+      "observer": {
+        "status": "CLOSED",
+        "scope": "CI_PERSISTENT_READONLY_UI_NOT_PRODUCT_OR_ROOT_CAUSE_PROOF",
+        "nonce": "0acea07c59204d3a84066d9cef39a56d",
+        "starts": 1,
+        "reads": 25,
+        "reconnects": 0,
+        "commit": "797dbd8545a6c308b80343ff59a148ebc31d09ec",
+        "run_id": "46206069467",
+        "run_attempt": "1",
+        "api": 34,
+        "dex_sha256": "0b9d89e010daaa20158309146e2f30ae338796ba4d274cf573f3750edd8a60c6",
+        "last_sequence": 25,
+        "last_xml_sha256": "b426fe3d9edcfbf07fe28aa34a79a330a7a16976321b06e595cf3cf114cd0e39",
+        "exit_code": 0
+      },
+      "install_command": [
+        "install",
+        "-r",
+        "-t",
+        "candidate.apk"
+      ],
+      "new_observer": {
+        "status": "CLOSED",
+        "scope": "CI_PERSISTENT_READONLY_UI_NOT_PRODUCT_OR_ROOT_CAUSE_PROOF",
+        "nonce": "bf23238cf0574fa4b065ff4675eaf9b4",
+        "starts": 1,
+        "reads": 2,
+        "reconnects": 0,
+        "commit": "797dbd8545a6c308b80343ff59a148ebc31d09ec",
+        "run_id": "46206069467",
+        "run_attempt": "1",
+        "api": 34,
+        "dex_sha256": "0b9d89e010daaa20158309146e2f30ae338796ba4d274cf573f3750edd8a60c6",
+        "last_sequence": 2,
+        "last_xml_sha256": "16ce5c6d9d9f12ce054e3e6aac1375416e2f14a4c287b2e5d2811972edc0dda5",
+        "exit_code": 0
+      }
+    }
+  },
+  "release_ready": false,
+  "durable_upgrade_ready": false,
+  "current_phone_certificate_compatible": false,
+  "device_readback": {
+    "26": {
+      "bytes": 83633,
+      "sha256": "c01ba1b37c8d9b29891954185a6d7d58b718bc7214da0be0dcd40b9257adcc34"
+    },
+    "34": {
+      "bytes": 83793,
+      "sha256": "41af6f8b884ba929aa55a01f9df99e7282fff78188bbd7fa5f71541643b2cf5c"
+    }
+  },
+  "device_read_errors": {},
+  "baseline_build": {
+    "status": "BUILT",
+    "role": "OLD_APK_NOT_DEVICE",
+    "attempts": [
+      {
+        "attempt": 1,
+        "returncode": 0,
+        "dependency_429_only": false,
+        "retry_wait_seconds": 0
+      }
+    ]
+  },
+  "baseline_input": {
+    "apk_sha256": "f508c1e10682e84a197076be4fdfb0a42e0595c7f0d98fa10126993fef121dcd",
+    "manifest_sha256": "be37bf302942b6bc1b834d31724d623e6713030d065b4df2af718187f224fa12"
+  },
+  "device_validation_errors": {}
+}

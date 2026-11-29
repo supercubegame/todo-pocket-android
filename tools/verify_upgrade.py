@@ -741,6 +741,13 @@ def shared_baseline_wiring(jobs):
     need(upl.splitlines()==['      - uses: '+ul,'        with:','          name: '+artifact,'          path: |','            baseline-transfer/legacy.apk','            baseline-transfer/baseline.json','          if-no-files-found: error','          retention-days: 1'],'BASELINE_UPLOAD_SCOPE')
     get=only(us,'          name: '+artifact);device=only(us,'        run: python3 tools/verify_upgrade.py android');new=only(us,'          name: internal-preview-candidate');need(get.splitlines()==['      - uses: '+dl,'        with:','          name: '+artifact,'          path: upgrade-input'] and new.splitlines()==['      - uses: '+dl,'        with:','          name: internal-preview-candidate','          path: upgrade-candidate'] and
         us.index(device)>max(us.index(get),us.index(new)) and not any('if:' in t or 'continue-on-error:' in t for t in device.splitlines()),'BASELINE_CONSUMER_ORDER')
+    # The module cache is only a compilation input. Source pinning, signing, both installs and report gates remain independent.
+    db=steps(jobs['database']);pin='0400d5f644dc74513175e3cd8d07132dd4860809'
+    path='          path: ${{ runner.temp }}/pocket-old-modules-v1';key='          key: pocket-old-deps-v1-${{ github.repository_id }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}'
+    start=only(db,'        run: python3 tools/verify_baseline_modules.py start');pack_seed=only(db,'        run: python3 tools/verify_baseline_modules.py pack');save=only(db,'      - uses: actions/cache/save@'+pin);write_receipt=only(db,'          name: database-api-${{ matrix.api }}');built=only(db,'        id: current_db_build')
+    need(all(x.splitlines()[1:]==['        if: matrix.api == 26','        run: python3 tools/verify_baseline_modules.py '+mode] for x,mode in [(start,'start'),(pack_seed,'pack')]) and save.splitlines()==['      - uses: actions/cache/save@'+pin,'        if: matrix.api == 26','        with:',path,key] and '            baseline-module-seed.json' in write_receipt.splitlines() and db.index(start)<db.index(built)<db.index(pack_seed)<db.index(save)<db.index(write_receipt),'UNSCOPED_PUBLIC_MODULE_SOURCE')
+    get_seal=only(ps,'          path: baseline-source-proof');read=only(ps,'      - uses: actions/cache/restore@'+pin);use=only(ps,'        run: python3 tools/verify_baseline_modules.py use');key_step=only(ps,'        run: python3 tools/verify_upgrade.py prepare-signing')
+    need(get_seal.splitlines()==['      - uses: '+dl,'        with:','          name: database-api-26','          path: baseline-source-proof'] and read.splitlines()==['      - uses: actions/cache/restore@'+pin,'        id: seed_restore','        with:',path,key,'          fail-on-cache-miss: true'] and use.splitlines()[1:]==['        env:','          SEED_HIT: ${{ steps.seed_restore.outputs.cache-hit }}','        run: python3 tools/verify_baseline_modules.py use'] and ps.index(get_seal)<ps.index(read)<ps.index(use)<ps.index(key_step)<ps.index(old),'UNSCOPED_PUBLIC_MODULE_HANDOFF')
     for key in ('apk_sha256','manifest_sha256'):
         need('      '+key+': ${{ steps.freeze.outputs.'+key+' }}' in p,'BASELINE_SOURCE_OUTPUT')
         line='EXPECTED_BASELINE_'+key.upper()+': ${{ needs.upgrade_baseline.outputs.'+key+' }}';need('      '+line in u and '          '+line in only(rs,'        run: python3 tools/verify_upgrade.py report').splitlines(),'BASELINE_OUTPUT_NOT_BOUND')
@@ -826,14 +833,15 @@ def baseline_framing_selftest(text):
         for rc,raw in ((0,b'build succeeded with no newline'),(7,b'compile error with no newline'),(0,b'normal output\n')):
             f.unlink(missing_ok=True);calls=[]
             def exe(args,**kw):
-                need(args==['gradle','--no-daemon','--console=plain','assembleDebug'],'OLD_APP_ONLY_BUILD');calls.append(args)
+                need(args==['gradle','--offline','--no-build-cache','--no-daemon','--console=plain','assembleDebug'],'OLD_APP_ONLY_BUILD');calls.append(args)
                 return subprocess.CompletedProcess(args,rc,raw)
-            env=dict(GITHUB_SHA=source,GITHUB_RUN_ID=run,GITHUB_RUN_ATTEMPT=attempt,TEST_API='34',BUILD_LINT='false',BUILD_ROLE='PINNED_OLD_SINGLETON',BUILD_429_EXECUTE='true',BUILD_LOG=str(f))
+            env=dict(POCKET_MODULE_SEAL='a'*64,GITHUB_SHA=source,GITHUB_RUN_ID=run,GITHUB_RUN_ATTEMPT=attempt,TEST_API='34',BUILD_LINT='false',BUILD_ROLE='PINNED_OLD_SINGLETON',BUILD_429_EXECUTE='true',BUILD_LOG=str(f))
             with patch.dict(os.environ,env),patch.object(subprocess,'run',exe),contextlib.redirect_stdout(io.StringIO()):
                 try:exec(code,{})
                 except SystemExit as e:need(e.code==rc,'BUILD_EXIT_NOT_PRESERVED')
                 else:raise AssertionError('BUILD_EXIT_NOT_PROPAGATED')
             observed=baseline_build_observation(root,source,run,attempt)
+            record=json.loads(f.read_bytes().split(b'BUILD_ATTEMPTS ')[-1]);need(record['module_seed_sha256']==env['POCKET_MODULE_SEAL'] and record['dependency_mode']=='SAME_RUN_OFFLINE_NO_BUILD_CACHE' and record['command']==calls[0],'OLD_SEED_NOT_RECORDED')
             need(len(calls)==1 and f.read_bytes().startswith(b'\nBUILD_ATTEMPT 1\n'+raw) and observed['status']==('BUILT' if rc==0 else 'BUILD_FAILED') and
                  observed['attempts']==[dict(attempt=1,returncode=rc,dependency_429_only=False,retry_wait_seconds=0)], 'UNTERMINATED_BUILD_OUTPUT_LOST_RECEIPT')
     print('BASELINE_BUILD_FRAMING 3 real guard path cases; child process simulated; NOT_ANDROID')
@@ -887,6 +895,15 @@ def workflow_selftest():
         ('      - name: Fixed device validation tools (no build, no key material)', '      - run: python3 tools/verify_upgrade.py build-old\n      - name: Fixed device validation tools (no build, no key material)'),
         ('      - name: Fixed device validation tools (no build, no key material)', '      - run: echo omitted\n        env:\n          UNEXPECTED: ${{ secrets.POCKET_PREVIEW_KEY_ALIAS }}\n      - name: Fixed device validation tools (no build, no key material)'),
         ('        run: python3 tools/verify_upgrade.py freeze-old','        run: echo skipped'),
+        ('        run: python3 tools/verify_baseline_modules.py start','        run: true'),
+        ('        run: python3 tools/verify_baseline_modules.py pack','        run: true'),
+        ('${{ github.repository_id }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}','unbound'),
+        ('          fail-on-cache-miss: true','          fail-on-cache-miss: false'),
+        ('          fail-on-cache-miss: true','          restore-keys: pocket-old-deps-v1'),
+        ('          SEED_HIT: ${{ steps.seed_restore.outputs.cache-hit }}','          SEED_HIT: true'),
+        ('          path: baseline-source-proof','          path: wrong-proof'),
+        ('            baseline-module-seed.json','            unknown-proof.json'),
+        ('        run: python3 tools/verify_baseline_modules.py use','        run: true'),
     ])
     for old, new in variants:
         need(old in text, "WORKFLOW_MUTATION_NOT_APPLIED")
@@ -905,6 +922,8 @@ def build_old():
     import ast
     root = Path.cwd()
     old = root / "upgrade-old"
+    from verify_baseline_modules import build_input
+    build_input(os.environ,root)
     need(subprocess.check_output(["git", "-C", str(old), "rev-parse", "HEAD"],
                                  text=True, timeout=30).strip() == OLD_SOURCE, "OLD_CHECKOUT_IDENTITY")
     need(not (old/"build").exists() and not (old/".gradle").exists(),"OLD_CHECKOUT_HAS_PREEXISTING_BUILD")

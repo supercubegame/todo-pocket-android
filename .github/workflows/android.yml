@@ -22,6 +22,7 @@ jobs:
           set -euo pipefail
           python3 tools/verify_upgrade.py selftest
           python3 tools/verify_upgrade.py workflow-selftest
+          python3 tools/verify_baseline_modules.py selftest
       - name: Legacy, domain and real JVM file boundary contracts
         run: |
           set -euo pipefail
@@ -247,12 +248,12 @@ jobs:
                       return False
               return found > 0 and re.search(r"(?m)^BUILD FAILED in .+$", text) is not None
 
-          def execute_build(command, invoke, pause, emit):
+          def execute_build(command, invoke, pause, emit, allow_config_retry=True):
               attempts = []
               for number in range(1, 4):
                   code, text = invoke(command, number)
                   retryable = code != 0 and rate_limited_configuration(text)
-                  wait = (60, 180)[number - 1] if retryable and number < 3 else 0
+                  wait = (60, 180)[number - 1] if allow_config_retry and retryable and number < 3 else 0
                   attempts.append({"attempt": number, "returncode": code,
                                    "dependency_429_only": retryable, "retry_wait_seconds": wait})
                   if code == 0 or not wait:
@@ -312,7 +313,8 @@ jobs:
               command = ["gradle", "--no-daemon", "--console=plain", "assembleDebug", "assembleDebugAndroidTest"]
               if os.environ.get("BUILD_ROLE") == "PINNED_OLD_SINGLETON":
                   assert os.environ.get("BUILD_LINT") != "true"
-                  command = ["gradle", "--no-daemon", "--console=plain", "assembleDebug"]
+                  assert re.fullmatch("[0-9a-f]{64}", os.environ.get("POCKET_MODULE_SEAL", "")), "missing verified module seed"
+                  command = ["gradle", "--offline", "--no-build-cache", "--no-daemon", "--console=plain", "assembleDebug"]
               if os.environ.get("BUILD_LINT") == "true":
                   command.append("lintDebug")
               def invoke(command, number):
@@ -331,13 +333,13 @@ jobs:
                             "commit": os.environ["GITHUB_SHA"], "run_id": os.environ["GITHUB_RUN_ID"],
                             "api": int(os.environ["TEST_API"]), "attempts": attempts}
                   if os.environ.get("BUILD_ROLE") == "PINNED_OLD_SINGLETON":
-                      record.update(api=None, role="PINNED_OLD_SINGLETON", run_attempt=os.environ["GITHUB_RUN_ATTEMPT"])
+                      record.update(api=None, role="PINNED_OLD_SINGLETON", run_attempt=os.environ["GITHUB_RUN_ATTEMPT"], module_seed_sha256=os.environ["POCKET_MODULE_SEAL"], dependency_mode="SAME_RUN_OFFLINE_NO_BUILD_CACHE", command=command)
                   line = "BUILD_ATTEMPTS " + json.dumps(record) + "\n"
                   with log.open("a") as stream:
                       if os.environ.get("BUILD_ROLE") == "PINNED_OLD_SINGLETON": stream.write("\n")
                       stream.write(line)
                   print(line, flush=True)
-              raise SystemExit(execute_build(command, invoke, time.sleep, emit))
+              raise SystemExit(execute_build(command, invoke, time.sleep, emit, os.environ.get("BUILD_ROLE") != "PINNED_OLD_SINGLETON"))
           PY
       - name: Prepare independent synthetic native fixture driver
         run: |
@@ -1182,6 +1184,9 @@ jobs:
           POCKET_PREVIEW_KEY_PASSWORD: ${{ secrets.POCKET_PREVIEW_KEY_PASSWORD }}
           POCKET_PREVIEW_CERT_SHA256: ${{ secrets.POCKET_PREVIEW_CERT_SHA256 }}
         run: python3 tools/verify_upgrade.py prepare-signing
+      - name: Isolate public dependencies for the API26 producer
+        if: matrix.api == 26
+        run: python3 tools/verify_baseline_modules.py start
       - name: Compile internal test APKs and lint (not deliverable)
         id: current_db_build
         env:
@@ -1269,6 +1274,14 @@ jobs:
           path: preview-candidate/
           retention-days: 7
           if-no-files-found: error
+      - name: Seal only Gradle 8.9 module inputs after the API26 checks
+        if: matrix.api == 26
+        run: python3 tools/verify_baseline_modules.py pack
+      - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        if: matrix.api == 26
+        with:
+          path: ${{ runner.temp }}/pocket-old-modules-v1
+          key: pocket-old-deps-v1-${{ github.repository_id }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -1278,6 +1291,7 @@ jobs:
             isolated-trace-host.log
             build.log
             build-heap.json
+            baseline-module-seed.json
             ui.log
             emulator.log
             device-*.txt
@@ -1332,6 +1346,20 @@ jobs:
           ref: f42e88e10052a4c71e21b83aa0d4475849b807a0
           path: upgrade-old
           persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: database-api-26
+          path: baseline-source-proof
+      - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        id: seed_restore
+        with:
+          path: ${{ runner.temp }}/pocket-old-modules-v1
+          key: pocket-old-deps-v1-${{ github.repository_id }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Require exact dependency bytes from this run before reading any key
+        env:
+          SEED_HIT: ${{ steps.seed_restore.outputs.cache-hit }}
+        run: python3 tools/verify_baseline_modules.py use
       - name: Fixed build tools for pinned baseline
         run: *upgrade_build_setup
       - name: Initialize bounded upgrade evidence

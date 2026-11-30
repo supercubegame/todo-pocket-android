@@ -1151,6 +1151,48 @@ public final class AppDatabase extends SQLiteOpenHelper {
     /** Registry only: caller must copy/verify files and validate actual image format. */
     public synchronized void registerMedia(String id,String mime,long bytes){MediaRepository.validId(id);String clean=text(mime);if(bytes<=0)throw new IllegalArgumentException("媒体大小无效");tx(db->{try(Cursor c=db.rawQuery("SELECT mime,bytes FROM media WHERE id=?",new String[]{id})){if(c.moveToFirst()){if(!clean.equals(c.getString(0))||bytes!=c.getLong(1))throw new IllegalStateException("媒体标识对应的元数据冲突");return null;}}db.execSQL("INSERT INTO media VALUES(?,?,?)",new Object[]{id,clean,bytes});bump(db);return null;});}
     public synchronized void saveNote(String id,List<NoteDocument.Block> blocks){if(schema3!=null){schema3.saveNote(id,blocks,schema3.snapshot());return;}Ledger.identifier(id);if(blocks==null||Ledger.hasNull(blocks))throw new IllegalArgumentException("缺少笔记内容");List<NoteDocument.Block> owned=new ArrayList<>(blocks);NoteDocument validator=new NoteDocument();for(NoteDocument.Block b:owned)validator.add(b);tx(db->{exists(db,"notes",id);db.delete("blocks","note_id=?",new String[]{id});for(int i=0;i<owned.size();i++){NoteDocument.Block b=owned.get(i);if(b.kind==NoteDocument.Kind.IMAGE)exists(db,"media",b.assetId);db.execSQL("INSERT INTO blocks VALUES(?,?,?,?,?,?,?,?)",new Object[]{id,b.id,i,b.kind.name(),b.text,b.kind==NoteDocument.Kind.IMAGE?b.assetId:null,b.caption,b.privateContent?1:0});}bump(db);return null;});}
+    /** A stale edit never grants permission to overwrite a newer caption or privacy choice. */
+    static final class NoteEditChanged extends IllegalStateException {
+        NoteEditChanged(){super("笔记内容已变化，请重新打开核对");}
+    }
+    /** The editor showed this particular image, not the entire note as a replacement.
+     * Compare the visible target inside the write transaction; untouched blocks may have changed.
+     * No delete/reinsert: preserve rowid, order, current/original assets and all sibling edits. */
+    synchronized boolean saveImageDetails(long activity,String note,NoteDocument.Block shown,String caption,boolean privateContent){
+        Ledger.positive(activity);Ledger.identifier(note);
+        if(shown==null||shown.kind!=NoteDocument.Kind.IMAGE||caption==null)throw new IllegalArgumentException("需要图片和说明");
+        if(getWritableDatabase().inTransaction())throw new IllegalStateException("请在当前操作结束后重开图片说明");
+        return tx(db->{
+            String query="SELECT b.rowid,b.position,b.kind,b.asset_id,b.caption,b.private FROM blocks b JOIN notes n ON n.id=b.note_id WHERE b.note_id=? AND b.id=? AND n.activity_id=?";
+            String[] args={note,shown.id,Long.toString(activity)};long row,position;
+            try(Cursor c=db.rawQuery(query,args)){
+                if(!c.moveToFirst()||!"IMAGE".equals(c.getString(2))||!shown.assetId.equals(c.getString(3))||!shown.caption.equals(c.getString(4))||c.getInt(5)!=(shown.privateContent?1:0))throw new NoteEditChanged();
+                row=c.getLong(0);position=c.getLong(1);if(c.moveToNext())throw new NoteEditChanged();
+            }
+            if(shown.caption.equals(caption)&&shown.privateContent==privateContent)return false;
+            db.execSQL("UPDATE blocks SET caption=?,private=? WHERE rowid=? AND note_id=? AND id=?",new Object[]{caption,privateContent?1:0,row,note,shown.id});
+            try(Cursor c=db.rawQuery("SELECT changes()",null)){require(c.moveToFirst()&&c.getLong(0)==1,"未能保存选定图片");}
+            long next=bump(db);
+            try(Cursor c=db.rawQuery(query,args)){
+                require(c.moveToFirst()&&c.getLong(0)==row&&c.getLong(1)==position&&"IMAGE".equals(c.getString(2))&&shown.assetId.equals(c.getString(3))&&caption.equals(c.getString(4))&&c.getInt(5)==(privateContent?1:0)&&!c.moveToNext(),"图片说明未能完整读回");
+            }
+            require(revision(db)==next,"图片修订未能读回");exportState();return true;
+        });
+    }
+    /** The old empty editor does not become a second first note after another save. Note and
+     * first block commit together (the two existing revision bumps keep their old meaning). */
+    synchronized void saveFirstText(long activity,String title,String note,NoteDocument.Block block){
+        Ledger.positive(activity);Ledger.identifier(note);
+        if(block==null||block.kind!=NoteDocument.Kind.TEXT||block.text.trim().isEmpty())throw new IllegalArgumentException("首段文字不能为空");
+        if(getWritableDatabase().inTransaction())throw new IllegalStateException("请在当前操作结束后重开笔记");
+        tx(db->{
+            exists(db,"activities",activity);
+            try(Cursor c=db.rawQuery("SELECT 1 FROM notes WHERE activity_id=? LIMIT 1",new String[]{Long.toString(activity)})){if(c.moveToFirst())throw new NoteEditChanged();}
+            createNote(note,activity,title);saveNote(note,Collections.singletonList(block));
+            List<NoteDocument.Block> stored=noteBlocks(note);require(stored.size()==1&&stored.get(0).kind==NoteDocument.Kind.TEXT&&stored.get(0).id.equals(block.id)&&stored.get(0).text.equals(block.text)&&stored.get(0).privateContent==block.privateContent,"首段文字未能完整读回");
+            exportState();return null;
+        });
+    }
     public synchronized List<NoteDocument.Block> noteBlocks(String id){SQLiteDatabase db=getReadableDatabase();exists(db,"notes",id);List<NoteDocument.Block> out=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT id,kind,text,asset_id,caption,private FROM blocks WHERE note_id=? ORDER BY position",new String[]{id})){while(c.moveToNext())out.add(c.getString(1).equals("TEXT")?NoteDocument.Block.text(c.getString(0),c.getString(2),c.getInt(5)!=0):NoteDocument.Block.image(c.getString(0),c.getString(3),c.getString(4),c.getInt(5)!=0));}return Collections.unmodifiableList(out);}
 
     private static CustomFields.Definition fieldDefinition(SQLiteDatabase db,String id) {

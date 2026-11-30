@@ -296,7 +296,7 @@ public final class NoteEditorScreen {
     private void editText(State s,String existingId){
         // An unnamed first note keeps the existing creation flow. Draft slots need
         // an already persisted note identity; never invent one merely to cancel.
-        if(s.noteId==null){editFirstText(s,existingId);return;}
+        if(s.noteId==null){if(existingId!=null||!s.blocks.isEmpty())throw new IllegalStateException("首段编辑状态已变化");editFirstText();return;}
         host.work(()->new TextDraftSession(host.db,
             new NoteDraftStore(host.activity.getFilesDir().toPath().resolve("note-drafts")),
             activityId,s.noteId,existingId,s.blocks),session->{
@@ -425,41 +425,40 @@ public final class NoteEditorScreen {
     }
     /** Own dialog, not the shared editor helper: that one intentionally accepts blank
      * multiline input for path clearing, while a note text block must never be blank. */
-    private void editFirstText(State s,String existingId){
-        NoteDocument.Block existing=null;
-        if(existingId!=null)for(NoteDocument.Block b:s.blocks)if(b.id.equals(existingId)&&b.kind==NoteDocument.Kind.TEXT)existing=b;
-        if(existingId!=null&&existing==null)throw new IllegalArgumentException("文字块不存在");
-        String initial=existing==null?"":existing.text;
-        final boolean privateContent=existing!=null&&existing.privateContent;
+    private void editFirstText(){
+        final String newNote=UUID.randomUUID().toString(),newBlock=UUID.randomUUID().toString();
         LinearLayout body=host.column();body.setPadding(host.dp(20),host.dp(4),host.dp(20),host.dp(8));
-        EditText field=host.field("文字内容",true);field.setText(initial);body.addView(field,new LinearLayout.LayoutParams(-1,-2));
+        EditText field=host.field("文字内容",true);field.setText("");body.addView(field,new LinearLayout.LayoutParams(-1,-2));
         TextView validation=host.text("文字不能为空，之后可随时修改。",14,TodayScreen.MUTED);body.addView(validation);
-        AlertDialog dialog=new AlertDialog.Builder(host.activity).setTitle(existingId==null?"加入文字":"修改文字").setView(body).setNegativeButton("取消",null).setPositiveButton("保存",null).create();
+        AlertDialog dialog=new AlertDialog.Builder(host.activity).setTitle("加入文字").setView(body).setNegativeButton("取消",null).setPositiveButton("保存",null).create();
         dialog.setOnShowListener(unused->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String value=field.getText().toString().trim();
             if(value.isEmpty()){validation.setText("内容不能为空");validation.setTextColor(TodayScreen.ERROR);return;}
-            final String id=existingId==null?UUID.randomUUID().toString():existingId;
+            java.util.concurrent.atomic.AtomicBoolean stale=new java.util.concurrent.atomic.AtomicBoolean();
             dialog.setCancelable(false);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);field.setEnabled(false);
-            host.work(()->{persist(s,NoteDocument.Block.text(id,value,privateContent),existingId!=null);return true;},ignored->{dialog.dismiss();load();},()->{
-                dialog.setCancelable(true);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);field.setEnabled(true);validation.setText("未能保存，请检查内容后重试");validation.setTextColor(TodayScreen.ERROR);
+            host.work(()->{try{host.db.saveFirstText(activityId,title,newNote,NoteDocument.Block.text(newBlock,value,false));return true;}
+                catch(AppDatabase.NoteEditChanged e){stale.set(true);throw e;}},ignored->{dialog.dismiss();load(newNote);},()->{
+                dialog.setCancelable(true);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(!stale.get());dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);field.setEnabled(true);validation.setText(stale.get()?"此活动已新增笔记，本次未保存。请复制输入，重新打开后核对。":"未能保存，输入仍在；没有新建空笔记。");validation.setTextColor(TodayScreen.ERROR);
             });
         }));
         dialog.show();
     }
     /** Metadata only: stable block/asset identity and original bytes remain untouched.
-     * Private is a future sharing filter, not encryption or omission from full backups. */
+     * Private is a note-sharing filter, not encryption or omission from full backups. */
     private void editImage(State s,NoteDocument.Block existing){
         LinearLayout body=host.column();body.setPadding(host.dp(20),host.dp(4),host.dp(20),host.dp(8));
         body.addView(host.text("图片说明（可留空）",14,TodayScreen.MUTED));
         EditText field=host.field("图片说明",true);field.setContentDescription("image-caption");field.setHint("");field.setText(existing.caption);body.addView(field,new LinearLayout.LayoutParams(-1,-2));
         CheckBox privacy=new CheckBox(host.activity);privacy.setText("标记为私有图片");privacy.setContentDescription("image-private");privacy.setChecked(existing.privateContent);body.addView(privacy);
-        TextView validation=host.text("仅修改说明和标记，不改原图。私有不是加密，完整备份仍包含；分享排除尚未实现。",14,TodayScreen.MUTED);body.addView(validation);
+        TextView validation=host.text("标为私有后，这个图片块和说明不会随笔记分享。完整备份仍包含原图；私有标记不是加密。",14,TodayScreen.MUTED);validation.setContentDescription("image-privacy-help");body.addView(validation);
         AlertDialog dialog=new AlertDialog.Builder(host.activity).setTitle("图片说明与私有标记").setView(body).setNegativeButton("取消",null).setPositiveButton("保存",null).create();
         dialog.setOnShowListener(unused->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String caption=field.getText().toString().trim();boolean privateContent=privacy.isChecked();
             dialog.setCancelable(false);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);field.setEnabled(false);privacy.setEnabled(false);
-            host.work(()->{persist(s,NoteDocument.Block.image(existing.id,existing.assetId,caption,privateContent),true);return true;},ignored->{dialog.dismiss();load();},()->{
-                dialog.setCancelable(true);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);field.setEnabled(true);privacy.setEnabled(true);validation.setText("未能保存，请重试；原图不变");validation.setTextColor(TodayScreen.ERROR);
+            java.util.concurrent.atomic.AtomicBoolean stale=new java.util.concurrent.atomic.AtomicBoolean();
+            host.work(()->{try{return host.db.saveImageDetails(activityId,s.noteId,existing,caption,privateContent);}
+                catch(AppDatabase.NoteEditChanged e){stale.set(true);throw e;}},ignored->{dialog.dismiss();load();},()->{
+                dialog.setCancelable(true);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(!stale.get());dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);field.setEnabled(true);privacy.setEnabled(!stale.get());validation.setText(stale.get()?"这张图片已变化，本次未保存。请复制说明，重新打开后核对。":"未能保存，说明仍在；原图未改动。");validation.setTextColor(TodayScreen.ERROR);
             });
         }));
         dialog.show();
@@ -844,14 +843,5 @@ public final class NoteEditorScreen {
             }
         }
         @Override public synchronized void close(){terminal=true;}
-    }
-    private void persist(State s,NoteDocument.Block block,boolean replacing){persistBlocks(s,block,replacing);}
-    private void persistBlocks(State s,NoteDocument.Block block,boolean replacing){
-        String noteId=s.noteId;
-        if(noteId==null){noteId=UUID.randomUUID().toString();host.db.createNote(noteId,activityId,title);}
-        List<NoteDocument.Block> next=new ArrayList<>(s.blocks);
-        if(replacing){for(int i=0;i<next.size();i++)if(next.get(i).id.equals(block.id)){next.set(i,block);break;}}
-        else next.add(block);
-        host.db.saveNote(noteId,next);
     }
 }

@@ -354,6 +354,8 @@ def full_evidence_controls():
     assert count==32 and len(matrix)==4;print('FULL_FONT_HOST 2 bound matrices + 32 refusals; 4 independent result combinations; no second build or font dispatch, NOT Android')
 
 def host():
+    from verify_draft_tap import one as replay_owned_tap, FILE
+    replay_owned_tap(FILE,mutations=True)
     full_evidence_controls()
     import copy
     env={'GITHUB_ACTIONS':'true','GITHUB_RUN_ID':'701','GITHUB_RUN_ATTEMPT':'1','GITHUB_SHA':'0'*40}

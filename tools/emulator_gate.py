@@ -3991,6 +3991,9 @@ public class ImageImportFixture {
         shell('rm','/sdcard/Download/pocket-first.jpg');second_screen()
         ok(desc('note-image-'+second_image_id).get('class')=='android.widget.ImageView','non-first note image survives source deletion and explicit reselect after restart')
         touch('note-image-edit-'+second_image_id)
+        privacy_help=desc('image-privacy-help')
+        assert privacy_help.get('package')==PKG and privacy_help.get('class')=='android.widget.TextView' and privacy_help.get('text')=='标为私有后，这个图片块和说明不会随笔记分享。完整备份仍包含原图；私有标记不是加密。','image privacy explanation must distinguish note sharing from full backup'
+        print('IMAGE_PRIVACY_HELP note_share_excludes_block_full_backup_keeps_original',flush=True)
         ok(desc('image-caption').get('text','')=='' and desc('image-private').get('checked')=='false','new image metadata editor starts with empty caption and public flag')
         touch('image-caption');type_text('Discard caption');touch('image-private');tap('取消');stop()
         ok(state_read('image-metadata-cancel.db')==second_image and private_bytes(jpeg_id)==jpeg,'canceling edited caption and privacy preserves every table revision and original bytes')

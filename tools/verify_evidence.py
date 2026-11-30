@@ -660,7 +660,61 @@ def large_readback_selftest():
         scope="HOST_SCRIPTED_HTTP_NOT_LIVE_GITHUB_OR_ANDROID", release_ready=False)))
 
 
+def final_artifact_metadata(get, artifact_id, source, run, upload_sha256, *, clock=time.monotonic, sleep=time.sleep, note=print):
+    """Only the metadata GET for this just-uploaded final ZIP. Never re-read ZIP or repeat a receipt write."""
+    if not (isinstance(artifact_id,str) and re.fullmatch('[1-9][0-9]*',artifact_id) and isinstance(run,str) and re.fullmatch('[1-9][0-9]*',run) and isinstance(source,str) and re.fullmatch('[0-9a-f]{40}',source) and isinstance(upload_sha256,str) and re.fullmatch('[0-9a-f]{64}',upload_sha256)):
+        raise ValueError('invalid uploaded artifact identity')
+    path='actions/artifacts/'+artifact_id
+    start=clock(); seen=[]
+    def mark(attempt, outcome):
+        entry=dict(attempt=attempt,outcome=outcome,elapsed_ms=round(1000*(clock()-start)))
+        seen.append(entry);note('PREVIEW_METADATA '+json.dumps(entry,sort_keys=True))  # No URLs, credentials or response bodies.
+    for attempt in (1,2):
+        remaining=30.0-(clock()-start)
+        if remaining<=0:raise TimeoutError('final metadata budget exhausted')
+        try: value=get(path,timeout=remaining)
+        except urllib.error.HTTPError as err:
+            mark(attempt,err.code)
+            # A 404 is ambiguous. Do not claim propagation delay or grant access; never switch endpoint/credential.
+            if attempt!=1 or err.code!=404 or 30.0-(clock()-start)<=2.0:raise
+            sleep(2.0);continue
+        except Exception as err:
+            mark(attempt,type(err).__name__);raise
+        mark(attempt,200)
+        if clock()-start>30:raise TimeoutError('late final metadata')
+        if not (type(value) is dict and type(value.get('id')) is int and str(value['id'])==artifact_id and value.get('name')=='PocketTodo-v1.2-preview-'+source and value.get('expired') is False and type(value.get('size_in_bytes')) is int and value['size_in_bytes']>0 and value.get('digest')=='sha256:'+upload_sha256 and type(value.get('workflow_run')) is dict and str(value['workflow_run'].get('id'))==run and value['workflow_run'].get('head_sha')==source):
+            raise ValueError('final upload and returned metadata differ')
+        return value,seen
+    raise AssertionError('unexpected final metadata state')
+
+
+def final_artifact_metadata_selftest():
+    source,run,aid,digest='a'*40,'17','42','b'*64
+    good=dict(id=42,name='PocketTodo-v1.2-preview-'+source,expired=False,size_in_bytes=113,digest='sha256:'+digest,workflow_run=dict(id=17,head_sha=source))
+    def shape(change):m=copy.deepcopy(good);m.update(change);return m
+    cases=[('visible',[good],0,1),('visible-on-second',[404,good],0,2),('still-missing',[404,404],404,2),('other-follows',[404,403],403,2),('short-budget',[404],404,1),('body-too-late',[good],-2,1),('timeout-after-404',[404,'timeout'],-2,2)]+[('not-404',[n],n,1) for n in (401,403,429,500,503)]+[('wrong-metadata',[shape(delta)],-1,1) for delta in ({'id':43},{'digest':'sha256:'+'d'*64},{'expired':True},{'expired':None},{'size_in_bytes':0},{'name':'internal-preview-candidate'},{'workflow_run':{'id':18,'head_sha':source}},{'workflow_run':{'id':17,'head_sha':'c'*40}})]
+    for label,seq,expected,count in cases:
+        calls=[];events=[];waits=[];t=[100.0]
+        def step(path,*,timeout):
+            assert path=='actions/artifacts/42' and 0<timeout<=30;calls.append(timeout);v=seq[len(calls)-1];t[0]+=29 if label=='short-budget' else 31 if label=='body-too-late' else .125
+            if type(v) is int:raise urllib.error.HTTPError('unused',v,'fixture',None,None)
+            if v=='timeout':raise TimeoutError('fixture')
+            return v
+        def pause(n):waits.append(n);t[0]+=n
+        outcome=0
+        try:
+            actual,trace=final_artifact_metadata(step,aid,source,run,digest,clock=lambda:t[0],sleep=pause,note=events.append)
+            assert actual==good and [x['outcome'] for x in trace]==([200] if count==1 else [404,200]);assert len(trace)==len(events)
+        except urllib.error.HTTPError as err:outcome=err.code
+        except ValueError:outcome=-1
+        except TimeoutError:outcome=-2
+        assert (outcome,len(calls),waits)==(expected,count,[2.0] if count==2 else []),(label,outcome,calls,waits)
+        assert len(events)==count and (count<2 or calls[1]<calls[0])
+    print('FINAL_ARTIFACT_METADATA',len(cases),'controlled cases; no network, download, or publication')
+
+
 if __name__ == "__main__":
     selftest()
     initial_read_selftest()
     large_readback_selftest()
+    final_artifact_metadata_selftest()

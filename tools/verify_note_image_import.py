@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib,json,os,re,subprocess
 PKG='com.supercubegame.pockettodo.v12.preview'
-CASES=('original_bytes_picker_read_format_and_local_staging_failures','v2_stale_owner_first_note_late_rollback_and_reopen','v3_stale_owner_first_note_late_rollback_and_reopen','v4_stale_owner_first_note_late_rollback_and_reopen')
+CASES=('original_bytes_picker_read_format_and_local_staging_failures','v2_stale_owner_first_note_late_rollback_and_reopen','v3_stale_owner_first_note_late_rollback_and_reopen','v4_stale_owner_first_note_late_rollback_and_reopen')+tuple(f'v{v}_{label}' for v in (2,3,4) for label in ('metadata_exact_target_concurrent_sibling_privacy_and_rollback','first_text_atomic_empty_guard_and_reopen'))
 
 def parse(text,api,nonce):
     assert type(api) is int and api in (26,34) and re.fullmatch(r'[0-9]{1,20}-[1-9][0-9]{0,3}-'+str(api),nonce),'unbound note image fixture'
@@ -30,4 +30,4 @@ def host():
             try:parse(other,api,nonce)
             except AssertionError:nbad+=1
             else:raise AssertionError('wrong receipt accepted')
-    assert nbad==38;print('IMAGE_ATTACHMENT_HOST 2 scoped positives / 38 rejected malformed outcomes: NOT ANDROID',flush=True)
+    assert nbad==50;print('IMAGE_ATTACHMENT_HOST 2 scoped positives / 50 rejected malformed outcomes: NOT ANDROID',flush=True)

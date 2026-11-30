@@ -146,6 +146,110 @@ def check_apk_identity(meta, certificate):
          re.fullmatch(r"[0-9a-f]{64}", meta["sha256"]) is not None, "APK_BYTES_MISSING")
 
 
+
+LEDGER_UPGRADE_MEMO = "Upgrade_ledger_1250"
+LEDGER_UPGRADE_CENTS = 1250
+
+
+def _typed_value(row, columns, name):
+    need(name in columns, "LEDGER_COLUMN_MISSING:" + name)
+    cell = row[columns.index(name)]
+    need(type(cell) is list and len(cell) == 2 and type(cell[0]) is str,
+         "LEDGER_TYPED_CELL_INVALID:" + name)
+    return cell
+
+
+def _typed_scalar(row, columns, name, kind):
+    cell = _typed_value(row, columns, name)
+    need(cell[0] == kind, "LEDGER_TYPE:" + name)
+    raw = cell[1]
+    # Snapshot integers are canonical strings; never accept bool (bool is int in Python).
+    if kind == "integer":
+        need(type(raw) is str and re.fullmatch(r"(?:0|-?[1-9][0-9]*)", raw) is not None,
+             "LEDGER_INTEGER_INVALID:" + name)
+        return int(raw)
+    if kind in ("text", "blob"):
+        need(type(raw) is str, "LEDGER_STRING_OR_BLOB_INVALID:" + name)
+        return raw
+    raise AssertionError("LEDGER_UNSUPPORTED_TYPE:" + name)
+
+
+def _ledger_payload(entry_id, activity_id, day, kind, cents, memo):
+    import struct
+    out = bytearray(struct.pack(">i", 1))
+    def text(value):
+        raw = value.encode("utf-8")
+        return struct.pack(">i", len(raw)) + raw
+    out += text(entry_id)
+    out += struct.pack(">q", activity_id)
+    out += text(day)
+    out += text(kind)
+    out += struct.pack(">q", cents)
+    out += text(memo)
+    return bytes(out)
+
+
+def ledger_upgrade_readback(snapshot, witness):
+    """Independent typed-snapshot oracle for the one UI-created ledger row."""
+    tables = snapshot["database"]["tables"]
+    need("ledger" in tables and "batches" in tables, "LEDGER_TABLES_MISSING")
+    ledger = tables["ledger"]; batches = tables["batches"]
+    lc, bc = ledger["columns"], batches["columns"]
+    need(len(ledger["rows"]) == 1 and len(batches["rows"]) == 1,
+         "LEDGER_EXPECTS_ONE_UI_ROW_AND_BATCH")
+    lr, br = ledger["rows"][0], batches["rows"][0]
+    rowid = _typed_scalar(lr, lc, "rowid", "integer")
+    batch_rowid = _typed_scalar(br, bc, "rowid", "integer")
+    need(rowid > 0 and batch_rowid > 0, "LEDGER_ROWID_INVALID")
+    entry_id = _typed_scalar(lr, lc, "id", "text")
+    batch_id = _typed_scalar(lr, lc, "batch_id", "text")
+    stored_batch_id = _typed_scalar(br, bc, "id", "text")
+    uuid_re = r"[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+    need(re.fullmatch(uuid_re, entry_id) is not None, "LEDGER_ENTRY_ID_NOT_RUNTIME_UUID")
+    need(re.fullmatch(uuid_re, batch_id) is not None and batch_id == stored_batch_id,
+         "LEDGER_BATCH_ID_NOT_RUNTIME_UUID_OR_MISMATCH")
+    activity = _typed_scalar(lr, lc, "activity_id", "integer")
+    day = _typed_scalar(lr, lc, "day", "text")
+    kind = _typed_scalar(lr, lc, "kind", "text")
+    cents = _typed_scalar(lr, lc, "cents", "integer")
+    memo = _typed_scalar(lr, lc, "memo", "text")
+    position = _typed_scalar(lr, lc, "position", "integer")
+    need(type(witness.get("activity_id")) is int and not isinstance(witness.get("activity_id"), bool),
+         "LEDGER_WITNESS_ACTIVITY_INVALID")
+    need(activity == witness["activity_id"] and day == witness.get("expected_day") and
+         type(witness.get("expected_day")) is str and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day) is not None,
+         "LEDGER_ACTIVITY_OR_DATE_MISMATCH")
+    try: __import__("datetime").date.fromisoformat(day)
+    except ValueError: raise AssertionError("LEDGER_DATE_INVALID") from None
+    need(kind == "EXPENSE" and cents == LEDGER_UPGRADE_CENTS and memo == LEDGER_UPGRADE_MEMO,
+         "LEDGER_AMOUNT_KIND_OR_MEMO_MISMATCH")
+    need(position == 0 and ("batch_id" not in witness or batch_id == witness["batch_id"]), "LEDGER_BATCH_OWNERSHIP_MISMATCH")
+    payload = _typed_scalar(br, bc, "payload", "blob")
+    try: raw = base64.b64decode(payload, validate=True)
+    except (ValueError, TypeError): raise AssertionError("LEDGER_PAYLOAD_NOT_BLOB") from None
+    expected = _ledger_payload(entry_id, activity, day, kind, cents, memo)
+    need(raw == expected and ("payload_sha256" not in witness or digest(raw) == witness["payload_sha256"]), "LEDGER_PAYLOAD_MISMATCH")
+    revision = _typed_scalar(br, bc, "revision", "integer")
+    undone = _typed_scalar(br, bc, "undone", "integer")
+    need(revision > 0 and undone == 0, "LEDGER_BATCH_STATE_INVALID")
+    observed = dict(entry_id=entry_id, batch_id=batch_id, activity_id=activity, expected_day=day, day=day,
+                    kind=kind, cents=cents, memo=memo, position=position,
+                    ledger_rowid=rowid, batch_rowid=batch_rowid, revision=revision,
+                    payload_sha256=digest(raw))
+    if witness.get("entry_id") is not None: need(observed == witness, "LEDGER_WITNESS_CHANGED")
+    return observed
+
+
+def check_ledger_upgrade(value):
+    witness = value.get("ledger_witness")
+    need(type(witness) is dict, "UPGRADE_LEDGER_WITNESS_MISSING")
+    before = value["snapshots"]["before"]
+    need(ledger_upgrade_readback(before, witness) == witness,
+         "UPGRADE_LEDGER_BEFORE_READBACK_MISMATCH")
+    for phase in ("immediate", "restart"):
+        need(ledger_upgrade_readback(value["snapshots"][phase], witness) == witness,
+             "UPGRADE_LEDGER_" + phase.upper() + "_READBACK_MISMATCH")
+
 def check_receipt(value, source, run, attempt, api, candidate):
     need(value["status"] == "PASS" and value["scope"] == SCOPE, "UPGRADE_NOT_ACCEPTED")
     need((value["commit"], value["run_id"], value["run_attempt"], value["api"]) ==
@@ -173,6 +277,7 @@ def check_receipt(value, source, run, attempt, api, candidate):
          "UPGRADE_EMPTY_FIXTURE")
     state_equal(before, value["snapshots"]["immediate"])
     state_equal(before, value["snapshots"]["restart"])
+    check_ledger_upgrade(value)
     need(value["release_ready"] is False and value["durable_upgrade_ready"] is False and
          value["current_phone_certificate_compatible"] is False, "UPGRADE_SCOPE_OVERCLAIM")
 
@@ -308,6 +413,27 @@ def freeze_old():
         for k,v in seal.items():stream.write(k+'='+v+'\n')
     print('BASELINE_TRANSFER_VERIFIED '+json.dumps(seal),flush=True)
 
+
+
+
+def seed_legacy_ledger(find,click,shell,ready):
+    """Normal historical UI, no fixture DB import. Only the two text entries and one Save mutate UI state."""
+    def owned(kind,**attrs):return find(**dict(attrs,package=PACKAGE,enabled='true',**{'class':'android.widget.'+kind}))
+    def button(label):click(owned('Button',text=label))
+    def field(label,**attrs):return owned('EditText',**dict({'content-desc':label},**attrs))
+    a=owned('Button',text='Upgrade_activity');key=a.get('content-desc','');need(re.fullmatch(r'activity-[1-9][0-9]*',key),'LEDGER_ACTIVITY_STABLE_ID');activity=int(key.split('-')[1]);click(a);ready()
+    button('日历账本');ready();button('记一笔')
+    day=field('账目日期').get('text','')
+    try: canonical=__import__('datetime').date.fromisoformat(day).isoformat()
+    except (ValueError,TypeError):canonical=None
+    need(canonical is not None and day==canonical,'LEDGER_UI_DATE_INVALID')
+    owned('RadioButton',**{'content-desc':'ledger-kind-EXPENSE','checked':'true'})
+    for label,value in (('金额（元）','12.50'),('账目备注',LEDGER_UPGRADE_MEMO)):
+        click(field(label)); field(label,focused='true'); shell('input','text',value)
+        field(label,text=value,focused='true') # read this field, not text left in a different window
+    field('账目日期',text=day);field('金额（元）',text='12.50');field('账目备注',text=LEDGER_UPGRADE_MEMO)
+    button('保存账目');ready();owned('TextView',text='日历账本') # content page, not the editor Save or the launching Button
+    return {'activity_id':activity,'expected_day':day}
 
 
 def android():
@@ -460,14 +586,20 @@ def android():
             tap("活动"); ready(); tap("新建分类"); touch("分类名称")
             shell("input", "text", "Upgrade_category"); tap("保存"); ready()
             controls = [n for n in nodes() if n.get("content-desc", "").startswith("category-add-")]
-            need(len(controls) == 1, "ONE_SYNTHETIC_CATEGORY")
+            need(len(controls) == 1 and controls[0].get("package") == PACKAGE and
+                 controls[0].get("class") == "android.widget.Button" and controls[0].get("enabled") == "true",
+                 "ONE_SYNTHETIC_CATEGORY")
             click(controls[0]); touch("活动名称"); shell("input", "text", "Upgrade_activity")
-            tap("保存"); ready(); tap("Upgrade_activity"); ready(); tap("笔记"); ready()
+            tap("保存"); ready()
+            ledger_ui = seed_legacy_ledger(find,click,shell,ready)
+            tap("返回活动"); ready()
+            tap("笔记"); ready(); need(find(**{"content-desc": "note-current"}).get("package") == PACKAGE, "NOTE_EDITOR_NOT_OPENED")
             tap("加入文字"); touch("文字内容"); shell("input", "text", "Upgrade_keep_text")
             tap("保存"); ready(); tap("加入图片"); tap("加入合成图"); ready()
             stop()
             before = snapshot("before")
             tables = before["database"]["tables"]
+            result['ledger_witness']=ledger_upgrade_readback(before,ledger_ui)
             need(len(tables["todos"]["rows"]) == 1 and len(tables["notes"]["rows"]) == 1 and
                  len(tables["blocks"]["rows"]) == 2 and len(before["media"]) == 1,
                  "SYNTHETIC_FIXTURE_POPULATION")
@@ -951,7 +1083,45 @@ def build_old():
                    check=True, timeout=900)
 
 
+
+def ledger_ui_helper_selftest():
+    # The actual old-UI caller gets exactly one amount input, one memo input and one Save click.
+    kinds={'Upgrade_activity':'Button','日历账本':'Button','记一笔':'Button','保存账目':'Button','ledger-kind-EXPENSE':'RadioButton','账目日期':'EditText','金额（元）':'EditText','账目备注':'EditText'}
+    def play(mode):
+        title='Upgrade_activity'; rows={};events=[];active=[None];stage=['activities'];inputs=[]
+        for key,kind in kinds.items():
+            rows[key]=dict(package=PACKAGE,enabled='true',focused='false',text=key if kind=='Button' else '',**{'class':'android.widget.'+kind,'content-desc':('activity-7' if key==title else key)})
+        rows['ledger-kind-EXPENSE']['checked']='true';rows['账目日期']['text']='2024-02-29'
+        if mode=='bad-day': rows['账目日期']['text']='2026-02-30'
+        if mode=='wrong-kind':rows['ledger-kind-EXPENSE']['checked']='false'
+        if mode=='bad-id':rows[title]['content-desc']='activity-0'
+        def current():
+            groups={'activities':[title],'detail':['日历账本'],'calendar':['记一笔'],'dialog':['账目日期','ledger-kind-EXPENSE','金额（元）','账目备注','保存账目']};res=[rows[k] for k in groups[stage[0]]]
+            if stage[0]=='calendar':res.append(dict(package=PACKAGE,enabled='true',text='日历账本',**{'class':'android.widget.TextView'}))
+            if mode=='duplicate' and stage[0]=='activities':res.append(dict(rows[title]))
+            return res
+        def find(**attrs):
+            found=[e for e in current() if all(e.get(k)==v for k,v in attrs.items())];need(len(found)==1,'CONTROL_NOT_UNIQUE_OR_MISSING');return found[0]
+        def click(n):
+            label=next(k for k,v in rows.items() if v is n);events.append(label)
+            if label in (title,'日历账本','记一笔','保存账目'):stage[0]={title:'detail','日历账本':'calendar','记一笔':'dialog','保存账目':'calendar'}[label]
+            else:
+                for x in rows.values():x['focused']='false'
+                active[0]=label
+                if mode!='wrong-focus':n['focused']='true'
+        def shell(*args):
+            need(args[:2]==('input','text'),'only synthetic input');inputs.append((active[0],args[-1]));rows[active[0]]['text']=('12.51' if mode=='wrong-cent' and active[0]=='金额（元）' else '' if mode=='lost-memo' and active[0]=='账目备注' else args[-1]);
+            if mode=='changed-day':rows['账目日期']['text']='2024-03-01'
+        try:w=seed_legacy_ledger(find,click,shell,lambda:None)
+        except AssertionError as exc:
+            assert mode!='valid' and str(exc)==({'bad-day':'LEDGER_UI_DATE_INVALID','bad-id':'LEDGER_ACTIVITY_STABLE_ID'}.get(mode,'CONTROL_NOT_UNIQUE_OR_MISSING')) and '保存账目' not in events,(mode,str(exc),events);return
+        assert mode=='valid' and w==dict(activity_id=7,expected_day='2024-02-29') and events.count('保存账目')==1 and inputs==[('金额（元）','12.50'),('账目备注',LEDGER_UPGRADE_MEMO)]
+    for mode in ('valid','bad-day','bad-id','wrong-focus','wrong-kind','duplicate','wrong-cent','lost-memo','changed-day'):play(mode)
+    print('LEDGER_UI_HELPER_HOST 1 positive, 8 refusals on the actual callable; no Android')
+
+
 def selftest():
+    ledger_ui_helper_selftest()
     baseline_transfer_selftest()
     metadata_selftest()
     upgrade_report_selftest()
@@ -1035,8 +1205,15 @@ def selftest():
                 certificate=cert, bytes=13, sha256="b" * 64)
     candidate = dict(sha256="c" * 64, bytes=14, certificate_sha256=cert)
     state = dict(database=dict(tables=dict(todos=dict(rows=[[[1, "todo"]]]),
-                                          blocks=dict(rows=[[[1, "image"]]]))),
+                                          blocks=dict(rows=[[[1, "image"]]]),
+                                          ledger=dict(columns=["rowid","id","activity_id","day","kind","cents","memo","batch_id","position"], rows=[]),
+                                          batches=dict(columns=["rowid","id","payload","revision","undone"], rows=[]))),
                  media={"d" * 64: dict(bytes=3, base64="YWJj")}, uid="10077")
+    eid="11111111-1111-4111-8111-111111111111"; bid="22222222-2222-4222-8222-222222222222"
+    payload=_ledger_payload(eid,7,"2026-09-01","EXPENSE",LEDGER_UPGRADE_CENTS,LEDGER_UPGRADE_MEMO)
+    state["database"]["tables"]["ledger"]["rows"]=[[["integer", "2"],["text",eid],["integer","7"],["text","2026-09-01"],["text","EXPENSE"],["integer","1250"],["text",LEDGER_UPGRADE_MEMO],["text",bid],["integer","0"]]]
+    state["database"]["tables"]["batches"]["rows"]=[[["integer","3"],["text",bid],["blob",base64.b64encode(payload).decode()],["integer","1"],["integer","0"]]]
+    witness=dict(entry_id=eid,batch_id=bid,activity_id=7,expected_day="2026-09-01",day="2026-09-01",kind="EXPENSE",cents=1250,memo=LEDGER_UPGRADE_MEMO,position=0,ledger_rowid=2,batch_rowid=3,revision=1,payload_sha256=digest(payload))
     receipt = dict(status="PASS", scope=SCOPE, commit="e" * 40, run_id="12",
                    run_attempt="1", api=26, old_source=OLD_SOURCE, labels=LABELS[:],
                    install_command=["install", "-r", "-t", "candidate.apk"],
@@ -1044,7 +1221,7 @@ def selftest():
                              dict(args=["install", "-r", "-t", "upgrade-evidence/candidate.apk"],
                                   returncode=0, attempts=1)],
                    old_apk=meta, new_apk=dict(meta, bytes=14, sha256="c" * 64),
-                   installed=dict(old_apk="b" * 64, new_apk="c" * 64),
+                   installed=dict(old_apk="b" * 64, new_apk="c" * 64), ledger_witness=witness,
                    snapshots={p: copy.deepcopy(state) for p in ("before", "immediate", "restart")},
                    release_ready=False, durable_upgrade_ready=False,
                    current_phone_certificate_compatible=False)
@@ -1091,13 +1268,18 @@ def selftest():
         exec(compile(source.replace(anchor, "pass", 1), "<upgrade-mutant>", "exec"), namespace)
         # Rebind the actual outer checker to the mutated dependency.
         exec(compile(inspect.getsource(check_receipt), "<receipt-with-mutant>", "exec"), namespace)
+        # This host-only loop isolates each pre-existing guard. The production
+        # checker always invokes check_ledger_upgrade; its own red/green cases
+        # are exercised below and are never disabled in android/report paths.
+        namespace["check_ledger_upgrade"] = lambda value: None
+        exec(compile(inspect.getsource(check_receipt), "<receipt-with-mutant-isolated>", "exec"), namespace)
         mutant = namespace["check_receipt"]
         check(receipt, mutant)
         caught = False
         for bad, _ in cases:
             try:
                 check(bad, mutant)
-            except AssertionError:
+            except (AssertionError, KeyError, TypeError, ValueError):
                 continue
             caught = True
         need(caught, "MUTANT_NOT_WITNESSED_BY_NEGATIVE_POPULATION")
@@ -1121,7 +1303,22 @@ def selftest():
             db.execute("UPDATE todos SET value='1' WHERE rowid=7")
         need(database_snapshot(dbfile) != original, "SQLITE_TYPE_CHANGE_UNDETECTED")
         negatives += 1
-    result = dict(status="PASS", positive=positives, negative=negatives,
+    # The ledger contract is intentionally exercised against the same positive and
+    # behavioral negatives required by the report: empty, one-cent, wrong owner,
+    # wrong batch and fixed/stable IDs are all rejected.
+    ledger_upgrade_readback(state, witness)
+    wrong_bid = "55555555-5555-4555-8555-555555555555"
+    for name, mutate in (("empty", lambda x: x["database"]["tables"]["ledger"].update(rows=[])),
+                         ("one_cent", lambda x: x["database"]["tables"]["ledger"]["rows"][0].__setitem__(5,["integer","1251"])),
+                         ("wrong_activity", lambda x: x["database"]["tables"]["ledger"]["rows"][0].__setitem__(2,["integer","8"])),
+                         ("wrong_batch", lambda x: x["database"]["tables"]["ledger"]["rows"][0].__setitem__(7,["text",wrong_bid])),
+                         ("fixed_id", lambda x: x["database"]["tables"]["ledger"]["rows"][0].__setitem__(1,["text","not-runtime-id"]))):
+        bad=copy.deepcopy(state)
+        mutate(bad)
+        try: ledger_upgrade_readback(bad,witness)
+        except AssertionError: negatives += 1
+        else: raise AssertionError("LEDGER_NEGATIVE_SURVIVED:"+name)
+    result = dict(status="PASS", positive=positives+1, negative=negatives,
                   witnessed_mutants=mutants, scope="HOST_ONLY_NOT_ANDROID_OR_SIGNING_ACCEPTANCE")
     print("UPGRADE_HOST " + json.dumps(result, sort_keys=True))
     return result
@@ -1292,8 +1489,15 @@ def upgrade_report_selftest():
     payload=(json.dumps(manifest,sort_keys=True,separators=(",",":"))+"\n").encode()
     seal=dict(apk_sha256=digest(raw_old),manifest_sha256=digest(payload))
     state = dict(database=dict(tables=dict(todos=dict(rows=[["fixture"]]),
-                                          blocks=dict(rows=[["fixture"]]))),
+                                          blocks=dict(rows=[["fixture"]]),
+                                          ledger=dict(columns=["rowid","id","activity_id","day","kind","cents","memo","batch_id","position"], rows=[]),
+                                          batches=dict(columns=["rowid","id","payload","revision","undone"], rows=[]))),
                  media={"d" * 64: dict(bytes=3, base64="YWJj")}, uid="10077")
+    eid="33333333-3333-4333-8333-333333333333"; bid="44444444-4444-4444-8444-444444444444"
+    ledger_bytes=_ledger_payload(eid,7,"2026-09-01","EXPENSE",LEDGER_UPGRADE_CENTS,LEDGER_UPGRADE_MEMO)
+    state["database"]["tables"]["ledger"]["rows"]=[[["integer", "2"],["text",eid],["integer","7"],["text","2026-09-01"],["text","EXPENSE"],["integer","1250"],["text",LEDGER_UPGRADE_MEMO],["text",bid],["integer","0"]]]
+    state["database"]["tables"]["batches"]["rows"]=[[["integer","3"],["text",bid],["blob",base64.b64encode(ledger_bytes).decode()],["integer","1"],["integer","0"]]]
+    witness=dict(entry_id=eid,batch_id=bid,activity_id=7,expected_day="2026-09-01",day="2026-09-01",kind="EXPENSE",cents=1250,memo=LEDGER_UPGRADE_MEMO,position=0,ledger_rowid=2,batch_rowid=3,revision=1,payload_sha256=digest(ledger_bytes))
     def sample(api):
         return dict(status="PASS", scope=SCOPE, commit=source, run_id=run, run_attempt=attempt, baseline_input=seal.copy(),
                     api=api, old_source=OLD_SOURCE, labels=LABELS[:],
@@ -1302,7 +1506,7 @@ def upgrade_report_selftest():
                               dict(args=["install", "-r", "-t", "upgrade-evidence/candidate.apk"],
                                    returncode=0, attempts=1)],
                     old_apk=identity, new_apk=dict(identity, bytes=14, sha256="c" * 64),
-                    installed=dict(old_apk=identity["sha256"], new_apk="c" * 64),
+                    installed=dict(old_apk=identity["sha256"], new_apk="c" * 64), ledger_witness=witness,
                     snapshots={p: copy.deepcopy(state) for p in ("before", "immediate", "restart")},
                     release_ready=False, durable_upgrade_ready=False,
                     current_phone_certificate_compatible=False)

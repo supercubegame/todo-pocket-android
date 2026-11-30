@@ -3012,6 +3012,8 @@ def parser_selftest():
     summary_geometry_selftest()
     summary_wiring_selftest()
     database_directory_selftest()
+    from verify_native_fault_window import selftest as fault_window_selftest
+    fault_window_selftest()
     checks = 0
     def synthetic(labels, phase, code=-1, count=None):
         n = len(labels) if count is None else count
@@ -4312,6 +4314,11 @@ public class ImageImportFixture {
         if 'derive_geometry' in locals():result['derivative_geometry']=derive_geometry
         result['derivative_hardening_partial']=list(hard_checks)
         if 'pixel_oracle' in locals():result['pixel_oracle']=pixel_oracle
+        try:
+            from verify_native_fault_window import attach_failure_window
+            attach_failure_window(adb,SERIAL,PKG,API,exc,result,out)
+        except Exception as diagnostic:
+            result['first_failure_window']={'status':'DIAGNOSTIC_UNAVAILABLE','diagnostic_error_kind':type(diagnostic).__name__,'release_ready':False}
         try: shot('failure.png')
         except Exception: pass
         (out/'native-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))

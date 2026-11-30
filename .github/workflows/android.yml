@@ -2042,12 +2042,11 @@ jobs:
           repo=os.environ['GITHUB_REPOSITORY']
           endpoint='https://api.github.com/repos/'+repo+'/'
           headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}
-          def api(path,method='GET',body=None):
+          def api(path,method='GET',body=None,timeout=30):
             req=urllib.request.Request(endpoint+path,data=None if body is None else json.dumps(body).encode(),headers=headers,method=method)
-            with urllib.request.urlopen(req,timeout=30) as r:return json.load(r)
-          artifact=api('actions/artifacts/'+os.environ['ARTIFACT_ID'])
-          assert not artifact['expired'] and str(artifact['workflow_run']['id'])==os.environ['GITHUB_RUN_ID']
-          assert artifact['workflow_run']['head_sha']==os.environ['GITHUB_SHA']
+            with urllib.request.urlopen(req,timeout=timeout) as r:return json.load(r)
+          from tools.verify_evidence import final_artifact_metadata
+          artifact,metadata_reads=final_artifact_metadata(api,os.environ['ARTIFACT_ID'],os.environ['GITHUB_SHA'],os.environ['GITHUB_RUN_ID'],os.environ['ARTIFACT_DIGEST'])
           class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self,req,fp,code,msg,h,newurl):return None
           opener=urllib.request.build_opener(NoRedirect)
@@ -2070,7 +2069,7 @@ jobs:
             assert len(z.namelist())==len(expected) and set(z.namelist())==set(expected)
             for name,data in expected.items():assert z.read(name)==data,'download differs: '+name
           meta=json.loads((folder/'preview.json').read_text())
-          meta.update(status='PASS',scope='TESTED_STAGE_PREVIEW_NOT_FULL_V12',artifact_id=artifact['id'],download_url=os.environ['ARTIFACT_URL'],expires_at=artifact['expires_at'],archive_sha256=archive_hash,download_readback='EXACT_ALL_FILES_PASS',github_login_required=True)
+          meta.update(status='PASS',scope='TESTED_STAGE_PREVIEW_NOT_FULL_V12',metadata_reads=metadata_reads,artifact_id=artifact['id'],download_url=os.environ['ARTIFACT_URL'],expires_at=artifact['expires_at'],archive_sha256=archive_hash,download_readback='EXACT_ALL_FILES_PASS',github_login_required=True)
           data=(json.dumps(meta,ensure_ascii=False,indent=2)+'\n').encode()
           path='reports/preview-'+os.environ['GITHUB_SHA']+'-'+os.environ['GITHUB_RUN_ID']+'.json'
           written=api('contents/'+path,'PUT',{'message':'Record verified staged APK download','branch':'evidence','content':base64.b64encode(data).decode()})

@@ -37,7 +37,7 @@ final class DraftFontChecks {
     private void motion(long down,int action,float x,float y){MotionEvent e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);try{e.setSource(InputDevice.SOURCE_TOUCHSCREEN);ins.sendPointerSync(e);}catch(SecurityException denied){out.append("DRAFT_INPUT_REFUSED action=").append(action==MotionEvent.ACTION_DOWN?"down":action==MotionEvent.ACTION_UP?"up":action==MotionEvent.ACTION_MOVE?"move":"other").append(" no_retry\n");throw denied;}finally{e.recycle();}}
     private void tapRect(Rect r){need(r!=null&&!r.isEmpty(),"no visible target");long t=SystemClock.uptimeMillis();motion(t,MotionEvent.ACTION_DOWN,r.exactCenterX(),r.exactCenterY());SystemClock.sleep(30);motion(t,MotionEvent.ACTION_UP,r.exactCenterX(),r.exactCenterY());}
     private void gesture(Rect viewport,boolean downContent,float x){need(viewport.width()>=12&&viewport.height()>=18,"insufficient scroll viewport");need(x>viewport.left&&x<viewport.right,"outside verified scroll lane");float lo=viewport.top+viewport.height()*.22f,hi=viewport.top+viewport.height()*.78f;float from=downContent?hi:lo,to=downContent?lo:hi;long t=SystemClock.uptimeMillis();motion(t,MotionEvent.ACTION_DOWN,x,from);for(int i=1;i<=8;i++){SystemClock.sleep(25);motion(t,MotionEvent.ACTION_MOVE,x,from+(to-from)*i/8f);}SystemClock.sleep(90);motion(t,MotionEvent.ACTION_MOVE,x,to);motion(t,MotionEvent.ACTION_UP,x,to);}
-    private String step="setup";private Rect measuredBox,measuredKeyboard;private Button measuredButton;
+    private String step="setup";
     private void at(String where){step=where;out.append("DRAFT_STEP ").append(where).append('\n');}
     private static boolean inside(Rect a,Rect b){return a!=null&&b!=null&&!a.isEmpty()&&!b.isEmpty()&&b.contains(a);}
     private static final class Frame {
@@ -89,7 +89,10 @@ final class DraftFontChecks {
     private static Rect hit(Frame f,boolean strict,int minimum){if(!f.focused||!f.attached||!f.shown||!f.enabled||!f.clickable||f.visible.isEmpty())return null;if(strict&&!inside(f.box,f.visible))return null;Rect r=strict?f.box:f.visible;if(r.width()<minimum||r.height()<minimum||(f.ime!=null&&Rect.intersects(r,f.ime)))return null;return new Rect(r);}
     private static int direction(Frame f,int minimum){if(f.sc==null||f.viewport.isEmpty()||f.box.width()<minimum||f.box.height()<minimum||f.viewport.height()<minimum||f.viewport.width()<minimum)return 0;if(f.box.bottom>f.viewport.bottom&&f.down)return 1;if(f.box.top<f.viewport.top&&f.up)return -1;return 0;}
     private Frame readyFrame(View v,boolean withIme,boolean strict,int[] moves)throws Exception {
-        long deadline=Math.min(end,SystemClock.uptimeMillis()+8000);int minimum=Math.round(c.getResources().getDisplayMetrics().density*48f);
+        return readyFrame(v,withIme,strict,moves,Math.min(end,SystemClock.uptimeMillis()+8000));
+    }
+    private Frame readyFrame(View v,boolean withIme,boolean strict,int[] moves,long deadline)throws Exception {
+        int minimum=Math.round(c.getResources().getDisplayMetrics().density*48f);
         while(SystemClock.uptimeMillis()<deadline){Frame f=steady(v,withIme,deadline);Rect hit=hit(f,strict,minimum);if(hit!=null)return f;
             int dir=direction(f,minimum);need(dir!=0,"no safe directional scroll: "+step+" "+f.diag());need(moves[0]<12&&f.viewport.height()*.56f>f.slop,"insufficient owned scroll span: "+step+" "+f.diag());
             // Stay clear of screen edges and the IME, entirely inside the observed ScrollView.
@@ -105,14 +108,27 @@ final class DraftFontChecks {
             }gesture(f.viewport,dir>0,x);moves[0]++;boolean moved=false;while(SystemClock.uptimeMillis()<deadline){Frame after=sample(v,withIme);lastGeometry=after.diag();if(after.sc==f.sc&&after.focused&&((dir>0&&after.y>f.y)||(dir<0&&after.y<f.y))){moved=true;break;}SystemClock.sleep(45);}need(moved,"one physical gesture did not move in the expected direction: "+step+" before="+f.diag()+" after="+lastGeometry);
         }throw new AssertionError("draft-font: action deadline "+step+" "+lastGeometry);
     }
-    private int reveal(View v,boolean withIme)throws Exception {int[] moves={0};readyFrame(v,withIme,true,moves);return moves[0];}
     private void click(View v,boolean ime)throws Exception {int[] moves={0};Frame f=readyFrame(v,ime,false,moves);Frame now=sample(v,ime);need(f.matches(now),"navigation geometry changed before tap: "+step+" "+now.diag());Rect r=hit(now,false,Math.round(c.getResources().getDisplayMetrics().density*48f));need(r!=null,"no safe navigation hit: "+step);tapRect(r);}
     private void open()throws Exception{at("open-editor");View edit=widget(false,"note-edit-"+block,Button.class);click(edit,false);dialog=until("draft dialog not shown",()->ui(()->{java.lang.ref.WeakReference<AlertDialog> ref=MainActivity.draftFontDialog;AlertDialog d=ref==null?null:ref.get();return d!=null&&d.isShowing()&&d.getWindow()!=null&&d.getWindow().getDecorView().hasWindowFocus()?d:null;}));need(ui(()->(dialog.getWindow().getAttributes().softInputMode&WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)==WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE),"draft dialog window did not request resize");need(ui(()->{android.content.res.Configuration cfg=main.getResources().getConfiguration();WindowManager.LayoutParams lp=dialog.getWindow().getAttributes();return !TodayScreen.roomyDraftNeeded(cfg.fontScale,cfg.screenWidthDp)||(lp.width==ViewGroup.LayoutParams.MATCH_PARENT&&lp.height==ViewGroup.LayoutParams.MATCH_PARENT);}),"compact draft window did not use available space");}
     private EditText input()throws Exception{return (EditText)widget(true,"文字内容",EditText.class);}
     private void showIme(String edit)throws Exception{EditText input=input(); // Focus is explicit; we never infer IME visibility from focus or a show() return.
         ui(()->{input.requestFocus();if(edit!=null){input.setText(edit);input.setSelection(input.length());}((InputMethodManager)c.getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(input,InputMethodManager.SHOW_IMPLICIT);return true;});until("real input method window not shown",this::keyboard);}
-    private Button measure(String tag,String caption,boolean enabled)throws Exception{
-        Button b=(Button)widget(true,tag,Button.class);int moved=reveal(b,true);Rect ime=keyboard();need(ime!=null,"no keyboard geometry");String data=ui(()->{Rect r=full(b);measuredBox=new Rect(r);measuredKeyboard=new Rect(ime);measuredButton=b;Layout l=b.getLayout();int min=Math.round(c.getResources().getDisplayMetrics().density*48f);int width=b.getWidth()-b.getCompoundPaddingLeft()-b.getCompoundPaddingRight(),height=b.getHeight()-b.getCompoundPaddingTop()-b.getCompoundPaddingBottom();need(b.hasWindowFocus()&&b.isEnabled()==enabled&&(!enabled||b.isClickable())&&onScreen(b)&&!Rect.intersects(r,ime)&&r.width()>=min&&r.height()>=min,"clipped target, state or IME overlap");need(b.getLayoutParams().height==ViewGroup.LayoutParams.WRAP_CONTENT&&b.getMinHeight()>=min&&caption.contentEquals(b.getText())&&l!=null&&l.getLineCount()>0&&l.getHeight()<=height,"unmeasured or clipped native text layout");need(l.getLineStart(0)==0&&l.getLineEnd(l.getLineCount()-1)==caption.length(),"missing native layout characters");for(int i=0;i<l.getLineCount();i++)need(l.getEllipsisCount(i)==0&&l.getLineLeft(i)>=-1f&&l.getLineRight(i)<=width+1f&&l.getLineTop(i)>=0&&l.getLineBottom(i)<=height,"ellipsized or clipped native line");return r.left+","+r.top+","+r.right+","+r.bottom+" ime="+ime.left+","+ime.top+","+ime.right+","+ime.bottom+" min="+min+" lines="+l.getLineCount()+" chars="+caption.length()+" scrolls="+moved;});out.append("FONT_GEOMETRY ").append(tag).append(" enabled=").append(enabled).append(" rect=").append(data).append('\n');return b;
+    private String measureLayout(Button b,String key,String caption,Frame frame,int min,int moves)throws Exception{
+        return ui(()->{
+            Rect r=full(b),ime=frame.ime;Layout l=b.getLayout();
+            int width=b.getWidth()-b.getCompoundPaddingLeft()-b.getCompoundPaddingRight();
+            int height=b.getHeight()-b.getCompoundPaddingTop()-b.getCompoundPaddingBottom();
+            need(widgetUnsafe(key)==b&&r.equals(frame.box)&&b.hasWindowFocus()&&b.isEnabled()&&b.isClickable()
+                    &&onScreen(b)&&ime!=null&&!ime.isEmpty()&&!Rect.intersects(r,ime)&&r.width()>=min&&r.height()>=min,
+                    "clipped or changed owned target, state or IME overlap");
+            need(b.getLayoutParams().height==ViewGroup.LayoutParams.WRAP_CONTENT&&b.getMinHeight()>=min&&caption.contentEquals(b.getText())
+                    &&l!=null&&l.getLineCount()>0&&l.getHeight()<=height,"unmeasured or clipped native text layout");
+            need(l.getLineStart(0)==0&&l.getLineEnd(l.getLineCount()-1)==caption.length(),"missing native layout characters");
+            for(int i=0;i<l.getLineCount();i++)need(l.getEllipsisCount(i)==0&&l.getLineLeft(i)>=-1f&&l.getLineRight(i)<=width+1f
+                    &&l.getLineTop(i)>=0&&l.getLineBottom(i)<=height,"ellipsized or clipped native line");
+            return r.left+","+r.top+","+r.right+","+r.bottom+" ime="+ime.left+","+ime.top+","+ime.right+","+ime.bottom
+                    +" min="+min+" lines="+l.getLineCount()+" chars="+caption.length()+" scrolls="+moves;
+        });
     }
     private static void visibleNamed(View v,String caption,ArrayList<Button> hits){
         if(!v.isAttachedToWindow()||!v.isShown())return;
@@ -133,9 +149,27 @@ final class DraftFontChecks {
         until("native dialog did not close",()->ui(()->!dialog.isShowing()?Boolean.TRUE:null));
     }
     private void measuredTap(String key,String caption)throws Exception{
-        at(key);Button b=measure(key,caption,true);Frame f=sample(b,true);int min=Math.round(c.getResources().getDisplayMetrics().density*48f);
-        need(b==measuredButton&&f.ime!=null&&f.ime.equals(measuredKeyboard)&&f.box.equals(measuredBox)&&hit(f,true,min)!=null,"measured target moved before the single tap: "+key+" "+f.diag());
-        tapRect(f.box);measuredButton=null;measuredBox=null;measuredKeyboard=null;
+        at(key);
+        long deadline=Math.min(end,SystemClock.uptimeMillis()+8000);
+        int min=Math.round(c.getResources().getDisplayMetrics().density*48f);int[] moves={0};
+        Button b=(Button)widget(true,key,Button.class);
+        Frame original=readyFrame(b,true,true,moves,deadline),candidate=original;
+        for(;;){
+            need(SystemClock.uptimeMillis()<deadline,"measured tap deadline before layout: "+key+" "+lastGeometry);
+            String data=measureLayout(b,key,caption,candidate,min,moves[0]);
+            Frame now=sample(b,true);lastGeometry=now.diag();
+            need(original.sameNonIme(now)&&now.ime!=null&&!now.ime.isEmpty()&&hit(now,true,min)!=null,
+                    "owned target or usable area changed; no touch: "+key+" "+lastGeometry);
+            need(SystemClock.uptimeMillis()<deadline,"measured tap deadline before input: "+key+" "+lastGeometry);
+            if(candidate.matches(now)){
+                out.append("FONT_GEOMETRY ").append(key).append(" enabled=true rect=").append(data).append('\n');
+                tapRect(now.box);return;
+            }
+            // Only a non-occluding keyboard change is still eligible. Observe again with the original deadline;
+            // do not scroll again, reuse an old hit, hide the IME or retry any part of a sent touch.
+            out.append("DRAFT_WAIT tap_ime_moved_no_touch ").append(candidate.ime.toShortString()).append(" -> ").append(now.ime.toShortString()).append('\n');
+            candidate=now;SystemClock.sleep(Math.min(55,Math.max(0,deadline-SystemClock.uptimeMillis())));
+        }
     }
     private void confirm(String title,boolean yes,String positive)throws Exception{String id=yes?"android:id/button1":"android:id/button2",label=yes?positive:"取消";until("exact confirmation unavailable",()->{AccessibilityNodeInfo root=ins.getUiAutomation().getRootInActiveWindow();if(root==null)return null;try{if(!PKG.contentEquals(String.valueOf(root.getPackageName())))return null;List<AccessibilityNodeInfo> titleNodes=root.findAccessibilityNodeInfosByText(title),buttons=root.findAccessibilityNodeInfosByViewId(id);try{int matches=0;for(AccessibilityNodeInfo n:titleNodes)if(n.isVisibleToUser()&&title.contentEquals(String.valueOf(n.getText())))matches++;if(matches==0)return null;need(matches==1&&buttons.size()==1,"ambiguous confirmation");AccessibilityNodeInfo b=buttons.get(0);need(PKG.contentEquals(String.valueOf(b.getPackageName()))&&b.isVisibleToUser()&&b.isEnabled()&&label.contentEquals(String.valueOf(b.getText()))&&b.performAction(AccessibilityNodeInfo.ACTION_CLICK),"confirmation action refused");return Boolean.TRUE;}finally{for(AccessibilityNodeInfo n:titleNodes)n.recycle();for(AccessibilityNodeInfo n:buttons)n.recycle();}}finally{root.recycle();}});}
     private byte[] state()throws Exception{try(AppDatabase v=AppDatabase.openSchema4(c,db)){return v.exportState();}}

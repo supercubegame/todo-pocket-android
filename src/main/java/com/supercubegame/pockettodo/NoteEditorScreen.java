@@ -178,6 +178,7 @@ public final class NoteEditorScreen {
     private final TodayScreen host;
     private final long activityId;
     private final String title;
+    private final String fieldId;
     private final Runnable back;
     // Selection belongs to this screen instance; a fresh screen defaults to the first note.
     private String selectedNote,displayedNote,displayedTail;private int displayedPage,displayedCount;
@@ -188,7 +189,11 @@ public final class NoteEditorScreen {
         MediaRepository media;
         final java.util.Map<String,android.graphics.Bitmap> previews=new java.util.HashMap<>();
     }
-    NoteEditorScreen(TodayScreen host,long activityId,String title,Runnable back){this.host=host;this.activityId=activityId;this.title=title;this.back=back;}
+    NoteEditorScreen(TodayScreen host,long activityId,String title,Runnable back){this(host,activityId,title,null,back);}
+    NoteEditorScreen(TodayScreen host,long activityId,String title,String fieldId,Runnable back){
+        this.host=host;this.activityId=activityId;this.title=title;
+        this.fieldId=fieldId==null?null:Ledger.identifier(fieldId);this.back=back;
+    }
     /** Explicit stable-ID entry; missing or foreign notes never fall back to the first. */
     void load(String noteId){
         Ledger.identifier(noteId);
@@ -227,7 +232,16 @@ public final class NoteEditorScreen {
         LinearLayout header=new LinearLayout(host.activity);
         header.addView(host.button("返回活动",back),new LinearLayout.LayoutParams(0,host.dp(48),1));
         header.addView(host.button("新建笔记",this::createNote),new LinearLayout.LayoutParams(0,host.dp(48),1));
-        Button choose=host.button("切换笔记",()->chooseNote(s));choose.setEnabled(!s.ids.isEmpty());header.addView(choose,new LinearLayout.LayoutParams(0,host.dp(48),1));body.addView(header);
+        Button choose=host.button("切换笔记",()->chooseNote(s));choose.setEnabled(!s.ids.isEmpty());header.addView(choose,new LinearLayout.LayoutParams(0,host.dp(48),1));
+        body.addView(header);
+        Button share=host.button("分享此笔记",()->{});share.setTag("note-share-current");share.setContentDescription("分享此笔记");share.setMinHeight(host.dp(48));
+        share.setEnabled(s.noteId!=null);share.setOnClickListener(v->{
+            if(s.noteId!=null&&s.noteId.equals(selectedNote)&&v.isAttachedToWindow()&&v.isEnabled()){
+                if(fieldId==null)((MainActivity)host.activity).openNoteShareForNote(activityId,s.noteId,v);
+                else ((MainActivity)host.activity).openFieldNoteShareForNote(activityId,fieldId,s.noteId,v);
+            }
+        });
+        body.addView(share,new LinearLayout.LayoutParams(-1,-2));
         int index=s.ids.indexOf(s.noteId);
         TextView owner=host.text(index<0?title+" · 尚无笔记":s.titles.get(index)+" · "+(index+1)+" / "+s.ids.size(),15,TodayScreen.MUTED);owner.setContentDescription("note-current");owner.setMaxLines(2);owner.setPadding(0,host.dp(4),0,host.dp(10));body.addView(owner);
         TextView identity=host.text(s.noteId==null?"":s.noteId,12,TodayScreen.MUTED);identity.setContentDescription("note-selected-id");body.addView(identity);

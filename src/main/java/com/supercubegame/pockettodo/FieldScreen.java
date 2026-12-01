@@ -330,7 +330,7 @@ final class FieldScreen {
                 };
                 Button leaveNote=button(loading.root,"返回字段笔记","field-note-open-back");
                 leaveNote.setOnClickListener(unused->{if(canSubmit(loading,leaveNote))returnToNotes.run();});
-                new NoteEditorScreen(host,activity,note.title,returnToNotes).load(note.id);
+                new NoteEditorScreen(host,activity,note.title,f.id,returnToNotes).load(note.id);
             });
             Button unlink=button(body,"解除关联","field-note-unlink-"+note.id);unlink.setEnabled(!f.archived);
             unlink.setOnClickListener(v->prepareNote(p,unlink,f,note,2));

@@ -46,6 +46,9 @@ public final class MainActivity extends Activity {
     private static final String[] SHARE_FORMATS={"Markdown图片包","PDF","分段PNG图片包"};
     private final java.util.List<android.app.AlertDialog> shareDialogs=new java.util.ArrayList<>();
     private boolean sharing;
+    // Identity-guard asynchronous share discovery so an abandoned request cannot
+    // clear or open a newer share request.
+    private Object shareRequest;
     private final Object sendOwner=new Object();
     private long sendEpoch;
     @Override protected void onPause(){synchronized(sendOwner){sendEpoch++;}super.onPause();}
@@ -75,7 +78,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy(){
         startupRefusal=0;
         stopStartup();
-        pendingImage=null;
+        pendingImage=null;shareRequest=null;sharing=false;
         if(pendingShare!=null){pendingShare.close();pendingShare=null;}
         for(android.app.AlertDialog d:new java.util.ArrayList<>(shareDialogs))d.dismiss();
         shareDialogs.clear();
@@ -264,10 +267,29 @@ public final class MainActivity extends Activity {
             return result;
         }
     }
+    /** Open sharing for the exact note selected by FieldScreen/NoteEditor.
+     * Validation and public-block read happen in one SQLite transaction.
+     */
+    void openNoteShareForNote(long activityId,String noteId,android.view.View anchor){
+        Ledger.positive(activityId);Ledger.identifier(noteId);
+        if(sharing||pendingShare!=null||!screen.workAvailable())return;
+        if(anchor!=null)loadShareChoice(activityId,null,noteId,anchor);
+    }
+
+    /** Field-note entry point: the field/activity/note join, archive check and
+     * public-block snapshot are one transaction; no second async lookup exists.
+     */
+    void openFieldNoteShareForNote(long activityId,String fieldId,String noteId,android.view.View anchor){
+        Ledger.positive(activityId);Ledger.identifier(fieldId);Ledger.identifier(noteId);
+        if(sharing||pendingShare!=null||!screen.workAvailable())return;
+        if(anchor!=null)loadShareChoice(activityId,fieldId,noteId,anchor);
+    }
+
     /** Explicit note/block selection; no ledger, backup or origin assets are selected. */
     void openNoteShare(){
-        if(sharing||pendingShare!=null)return;
+        if(sharing||pendingShare!=null||!screen.workAvailable())return;
         sharing=true;
+        final Object request=new Object();shareRequest=request;
         screen.work(()->{
             java.util.List<String[]> notes=new java.util.ArrayList<>();
             try(android.database.Cursor c=screen.db.getReadableDatabase().rawQuery(
@@ -279,16 +301,23 @@ public final class MainActivity extends Activity {
             }
             return notes;
         },notes->{
-            sharing=false;
+            if(shareRequest!=request)return;
+            shareRequest=null;sharing=false;
             if(notes.isEmpty()){screen.message("没有可导出的笔记",false);return;}
             String[] labels=new String[notes.size()];
             for(int i=0;i<labels.length;i++)labels[i]=(i+1)+". "+shortLabel(notes.get(i)[2])+" / "+shortLabel(notes.get(i)[1]);
             android.app.AlertDialog d=new android.app.AlertDialog.Builder(this).setTitle("导出哪篇笔记？")
-                .setItems(labels,(dialog,which)->loadShareChoice(notes.get(which)[0]))
+                .setItems(labels,(dialog,which)->loadShareChoice(0,null,notes.get(which)[0],null))
                 .setNeutralButton("批量选择",(dialog,which)->selectShareNotes(notes,labels))
                 .setNegativeButton("取消",null).create();
             showShareDialog(d);
-        },()->{sharing=false;screen.message("无法读取笔记列表；超过1000篇时请先缩小数据范围",true);});
+        },()->{
+            if(shareRequest!=request)return;
+            shareRequest=null;sharing=false;
+            screen.message("无法读取笔记列表；超过1000篇时请先缩小数据范围",true);
+        },ignored->{
+            if(shareRequest==request){shareRequest=null;sharing=false;}
+        });
     }
     private static String shortLabel(String value){return value.length()>80?value.substring(0,80)+"…":value;}
     private void showShareDialog(android.app.AlertDialog d){
@@ -333,25 +362,30 @@ public final class MainActivity extends Activity {
             }
         },this::selectShareBlocks,()->screen.message("无法读取所选笔记：内容可能已变化或超过1000项；请减少范围后重选",true));
     }
-    private void loadShareChoice(String note){
+    private boolean shareSurfaceCurrent(android.view.View anchor){
+        return !isFinishing()&&!isDestroyed()&&(anchor==null||anchor.isAttachedToWindow()&&anchor.isShown());
+    }
+    private boolean finishShareRead(Object request){
+        if(shareRequest!=request)return false;
+        shareRequest=null;sharing=false;return true;
+    }
+    private void loadShareChoice(long activityId,String fieldId,String note,android.view.View anchor){
+        if(sharing||pendingShare!=null||!screen.workAvailable()||!shareSurfaceCurrent(anchor))return;
+        final Object request=new Object();shareRequest=request;sharing=true;
         screen.work(()->{
             synchronized(screen.db){
-                android.database.sqlite.SQLiteDatabase sql=screen.db.getWritableDatabase();
-                sql.beginTransaction();
+                android.database.sqlite.SQLiteDatabase sql=screen.db.getWritableDatabase();sql.beginTransaction();
                 try{
-                    ShareChoice choice=new ShareChoice();choice.note=note;choice.state=screen.db.exportState();
-                    try(android.database.Cursor c=sql.rawQuery("SELECT id FROM notes WHERE id=?",new String[]{note})){
-                        if(!c.moveToFirst())throw new IOException("Note disappeared");
-                    }
-                    for(NoteDocument.Block b:screen.db.noteBlocks(note)){
-                        if(b.privateContent)continue; // Before touching any image bytes.
-                        if(choice.blocks.size()==1000)throw new IOException("Too many blocks");
-                        choice.blocks.add(b);
-                    }
+                    FieldNoteShareSelection.Result selected=FieldNoteShareSelection.read(sql,activityId,fieldId,note);
+                    ShareChoice choice=new ShareChoice();choice.note=selected.noteId;
+                    choice.state=screen.db.exportState();
+                    choice.blocks.addAll(selected.publicBlocks);
                     sql.setTransactionSuccessful();return choice;
                 }finally{sql.endTransaction();}
             }
-        },this::selectShareBlocks,()->screen.message("无法读取这篇笔记，请重新选择",true));
+        },choice->{if(finishShareRead(request)&&shareSurfaceCurrent(anchor))selectShareBlocks(choice);},()->{
+            if(finishShareRead(request)&&shareSurfaceCurrent(anchor))screen.message("笔记已变更或字段关联已失效，请重新选择",true);
+        },ignored->finishShareRead(request));
     }
     private void selectShareBlocks(ShareChoice choice){
         java.util.List<NoteDocument.ShareBlock> candidates=choice.candidates();

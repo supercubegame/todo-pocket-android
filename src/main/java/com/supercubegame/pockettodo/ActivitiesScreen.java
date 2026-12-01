@@ -53,6 +53,9 @@ public final class ActivitiesScreen {
         void change(String query,boolean include){text=query;archives=include;submitted=false;pages.clear();pages.add(0L);epoch++;}
     }
     private SearchFlow searchFlow;
+    // Every rendered activity detail gets a new root and generation. Async note
+    // callbacks must not reload a detached detail or a later visit to the same ID.
+    private long detailGeneration;
     void leaveSearch(){if(searchFlow!=null){searchFlow.epoch++;searchFlow=null;}}
     private boolean searchDetail(long id){return id>0&&searchFlow!=null&&searchFlow.opened==id&&selected==id;}
     boolean backFromSearch(){
@@ -99,7 +102,7 @@ public final class ActivitiesScreen {
         void addPage(String label,boolean next,long lower,long ticket){Button b=host.button(label,()->{if(!active()||s.epoch!=ticket)return;if(next)s.pages.add(lower);else s.pages.remove(s.pages.size()-1);submit(false);});b.setTag(next?"activity-search-next":"activity-search-previous");rows.addView(b,new LinearLayout.LayoutParams(-1,-2));}
     }
 
-    void load(){if(shortcutOrigin!=null&&selected!=shortcutOrigin.target)shortcutOrigin=null;if(categorySession!=null)categorySession.alive=false;if(backupPanel)renderBackup();else if(selected==0){if(archivePanel)loadArchivedActivities();else if(searchFlow!=null)new SearchPage(searchFlow);else loadCategories();}else if(historyPanel)loadHistory(selected);else loadDetail(selected);}
+    void load(){detailGeneration++;if(shortcutOrigin!=null&&selected!=shortcutOrigin.target)shortcutOrigin=null;if(categorySession!=null)categorySession.alive=false;if(backupPanel)renderBackup();else if(selected==0){if(archivePanel)loadArchivedActivities();else if(searchFlow!=null)new SearchPage(searchFlow);else loadCategories();}else if(historyPanel)loadHistory(selected);else loadDetail(selected);}
     private long nextId(String table){
         // Only fixed internal table names, and one UI writer on the shared executor.
         if(!table.equals("categories")&&!table.equals("activities"))throw new IllegalArgumentException();
@@ -643,7 +646,7 @@ public final class ActivitiesScreen {
     }
     private void renderDetail(long id,Detail d){
         if(d.archived){renderArchived(id,d);return;}
-        LinearLayout body=host.content();LinearLayout toolbar=new LinearLayout(host.activity);
+        LinearLayout body=host.content();final long renderedGeneration=++detailGeneration;LinearLayout toolbar=new LinearLayout(host.activity);
         Button back=detailBack(id,false);if(shortcutFor(id)!=null)body.addView(back,new LinearLayout.LayoutParams(-1,-2));else toolbar.addView(back,new LinearLayout.LayoutParams(0,host.dp(48),1));
         toolbar.addView(host.button("日历账本",()->new CalendarScreen(host,id,d.title,this::load).load()),new LinearLayout.LayoutParams(0,host.dp(48),1));body.addView(toolbar);
         FieldScreen fields=new FieldScreen(host,id,this::load);
@@ -669,7 +672,7 @@ public final class ActivitiesScreen {
             NoteSummary summary=d.notes.get(i);
             LinearLayout actions=new LinearLayout(host.activity);
             TextView heading=host.text((i+1)+". "+summary.title,16,TodayScreen.INK);heading.setContentDescription("note-title-"+summary.id);heading.setMaxLines(2);actions.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-            heading.setMinHeight(host.dp(48));heading.setFocusable(true);heading.setOnClickListener(v->renameNote(id,summary));
+            heading.setMinHeight(host.dp(48));heading.setFocusable(true);heading.setOnClickListener(v->renameNote(id,summary,v,renderedGeneration));
             Button delete=host.button("删除",()->deleteNote(id,summary,actions));delete.setContentDescription("note-delete-"+summary.id);
             actions.addView(delete,new LinearLayout.LayoutParams(host.dp(64),host.dp(48)));details.addView(actions);
             TextView preview=host.text(summary.text,15,TodayScreen.MUTED);
@@ -751,16 +754,27 @@ public final class ActivitiesScreen {
     }
     /** A title-only edit. Opening/cancelling never writes; the captured ID and owner
      * remain fixed even when another note has exactly the same displayed title. */
-    private void renameNote(long owner,NoteSummary note){
+    private void renameNote(long owner,NoteSummary note,android.view.View anchor,long expectedGeneration){
+        final RenameCallbackGate gate=new RenameCallbackGate(anchor.getWindowToken(),expectedGeneration,owner);
+        final java.util.function.BooleanSupplier here=()->gate.belongs(anchor.getWindowToken(),detailGeneration,selected,
+            anchor.isAttachedToWindow()&&anchor.isShown()&&!host.activity.isFinishing()&&!host.activity.isDestroyed());
+        if(!here.getAsBoolean()||!host.workAvailable())return;
         LinearLayout body=host.column();body.setPadding(host.dp(20),host.dp(4),host.dp(20),host.dp(8));
         EditText field=host.field("笔记标题",false);field.setContentDescription("note-rename-title");field.setText(note.title);body.addView(field,new LinearLayout.LayoutParams(-1,-2));
         TextView validation=host.text("只改这一篇的标题，不改变正文、图片或顺序。",14,TodayScreen.MUTED);body.addView(validation);
         AlertDialog dialog=new AlertDialog.Builder(host.activity).setTitle("笔记改名").setView(body).setNegativeButton("取消",null).setPositiveButton("保存标题",null).create();
         dialog.setOnShowListener(unused->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!dialog.isShowing()||!here.getAsBoolean())return;
             String value=field.getText().toString().trim();
             if(value.isEmpty()){validation.setText("笔记标题不能为空");validation.setTextColor(TodayScreen.ERROR);return;}
+            final Object request=gate.begin(true,host.workAvailable());if(request==null)return;
             dialog.setCancelable(false);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);field.setEnabled(false);
-            host.work(()->host.db.renameNote(note.id,owner,note.title,value),changed->{dialog.dismiss();load();},()->{
+            host.work(()->host.db.renameNote(note.id,owner,note.title,value),changed->{
+                boolean current=gate.finish(request,true,dialog.isShowing()&&here.getAsBoolean());
+                if(dialog.isShowing())dialog.dismiss();if(current)load();
+            },()->{
+                boolean current=dialog.isShowing()&&here.getAsBoolean();
+                if(!gate.finish(request,false,current)){if(!current&&dialog.isShowing())dialog.dismiss();return;}
                 dialog.setCancelable(true);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);field.setEnabled(true);
                 validation.setText("未能改名；请取消后重新打开，避免覆盖已变化的标题。");validation.setTextColor(TodayScreen.ERROR);
             });

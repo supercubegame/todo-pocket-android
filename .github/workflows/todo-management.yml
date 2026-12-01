@@ -1,0 +1,16 @@
+# Register the existing ref-specific workflow in the default branch. Do not copy device jobs here.
+name: Independent todo management verification
+"on":
+  workflow_dispatch:
+permissions: {}
+jobs:
+  select-test-ref:
+    name: No device tests on the registration ref
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Reject an accidental run of the registration copy
+        shell: bash
+        run: |
+          echo "::error::Registration only: no device tests ran. Select the approved acceptance branch under Use workflow from."
+          exit 1

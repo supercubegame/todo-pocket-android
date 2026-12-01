@@ -150,6 +150,14 @@ def check_apk_identity(meta, certificate):
 LEDGER_UPGRADE_MEMO = "Upgrade_ledger_1250"
 LEDGER_UPGRADE_CENTS = 1250
 
+FIELD_UPGRADE_NAME = "Upgrade_field"
+FIELD_UPGRADE_VALUE = "Upgrade_field_value"
+FIELD_UPGRADE_NOTE_TITLE = "Upgrade_field_note"
+FIELD_UPGRADE_BODY = "Upgrade_field_body"
+ORDINARY_UPGRADE_BODY = "Upgrade_keep_text"
+FIELD_ID_RE = r"field-[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+
 
 def _typed_value(row, columns, name):
     need(name in columns, "LEDGER_COLUMN_MISSING:" + name)
@@ -250,6 +258,169 @@ def check_ledger_upgrade(value):
         need(ledger_upgrade_readback(value["snapshots"][phase], witness) == witness,
              "UPGRADE_LEDGER_" + phase.upper() + "_READBACK_MISMATCH")
 
+
+def field_upgrade_readback(snapshot, witness):
+    """Independent typed-snapshot oracle for the UI-created field/note fixture.
+
+    IDs and text are collected from the old native UI; this function only reads
+    the host's typed snapshot and never seeds or repairs SQLite.  Rowids are
+    included in the returned witness so all three phase checks bind the same
+    physical rows, while the caller-supplied values remain the UI witness.
+    """
+    need(isinstance(witness, dict), "UPGRADE_FIELD_WITNESS_MISSING")
+    tables = snapshot["database"]["tables"]
+    for name in ("categories", "activities", "fields", "field_values", "notes", "field_notes", "blocks"):
+        need(name in tables, "FIELD_TABLE_MISSING:" + name)
+    def rows(name):
+        return tables[name]["rows"]
+    def cols(name):
+        return tables[name]["columns"]
+    def text(row, table, name):
+        return _typed_scalar(row, cols(table), name, "text")
+    def integer(row, table, name):
+        return _typed_scalar(row, cols(table), name, "integer")
+    field_id = witness.get("field_id")
+    activity_id = witness.get("activity_id")
+    note_id = witness.get("note_id")
+    block_id = witness.get("block_id")
+    need(isinstance(field_id, str) and re.fullmatch(FIELD_ID_RE, field_id), "FIELD_ID_NOT_RUNTIME_UUID")
+    need(type(activity_id) is int and not isinstance(activity_id, bool) and activity_id > 0,
+         "FIELD_ACTIVITY_ID_INVALID")
+    need(isinstance(note_id, str) and re.fullmatch(UUID_RE, note_id), "FIELD_NOTE_ID_NOT_RUNTIME_UUID")
+    need(isinstance(block_id, str) and re.fullmatch(UUID_RE, block_id), "FIELD_BLOCK_ID_NOT_RUNTIME_UUID")
+
+    fr = [r for r in rows("fields") if text(r, "fields", "id") == field_id]
+    need(len(fr) == 1, "FIELD_DEFINITION_ID_OR_COUNT")
+    f = fr[0]
+    need(text(f, "fields", "name") == witness.get("field_name", FIELD_UPGRADE_NAME) and
+         text(f, "fields", "type") == witness.get("field_type", "TEXT") and
+         integer(f, "fields", "archived") == 0, "FIELD_DEFINITION_MISMATCH")
+    ar = [r for r in rows("activities") if integer(r, "activities", "id") == activity_id]
+    need(len(ar) == 1, "FIELD_ACTIVITY_ID_OR_COUNT")
+    a = ar[0]
+    category_id = integer(a, "activities", "category_id")
+    need(text(a, "activities", "title") == witness.get("activity_title", "Upgrade_activity") and
+         integer(a, "activities", "archived") == 0, "FIELD_ACTIVITY_MISMATCH")
+    cr = [r for r in rows("categories") if integer(r, "categories", "id") == category_id]
+    need(len(cr) == 1 and text(cr[0], "categories", "name") ==
+         witness.get("expected_category", "Upgrade_category"), "FIELD_ACTIVITY_CATEGORY_MISMATCH")
+    values = [r for r in rows("field_values")
+              if integer(r, "field_values", "activity_id") == activity_id and
+              text(r, "field_values", "field_id") == field_id]
+    need(len(values) == 1 and integer(values[0], "field_values", "position") == 0 and
+         text(values[0], "field_values", "value") ==
+         witness.get("expected_value", FIELD_UPGRADE_VALUE), "FIELD_VALUE_MISMATCH")
+    nr = [r for r in rows("notes") if text(r, "notes", "id") == note_id]
+    need(len(nr) == 1 and integer(nr[0], "notes", "activity_id") == activity_id and
+         text(nr[0], "notes", "title") ==
+         witness.get("expected_note_title", FIELD_UPGRADE_NOTE_TITLE), "FIELD_NOTE_OWNER_OR_TITLE_MISMATCH")
+    links = [r for r in rows("field_notes") if text(r, "field_notes", "note_id") == note_id]
+    need(len(links) == 1 and text(links[0], "field_notes", "field_id") == field_id,
+         "FIELD_NOTE_LINK_MISMATCH")
+    blocks = [r for r in rows("blocks") if text(r, "blocks", "note_id") == note_id]
+    need(len(blocks) == 1, "FIELD_NOTE_BLOCK_COUNT")
+    b = blocks[0]
+    need(text(b, "blocks", "id") == block_id and text(b, "blocks", "kind") == "TEXT" and
+         text(b, "blocks", "text") == witness.get("expected_body", FIELD_UPGRADE_BODY) and
+         _typed_value(b, cols("blocks"), "asset_id")[0] == "null" and
+         text(b, "blocks", "caption") == "" and integer(b, "blocks", "private") == 0,
+         "FIELD_NOTE_BODY_MISMATCH")
+    observed = dict(field_id=field_id, activity_id=activity_id, activity_title=text(a, "activities", "title"),
+                    category_id=category_id, expected_category=text(cr[0], "categories", "name"),
+                    field_name=text(f, "fields", "name"), field_type=text(f, "fields", "type"),
+                    expected_value=text(values[0], "field_values", "value"), note_id=note_id,
+                    expected_note_title=text(nr[0], "notes", "title"), block_id=block_id,
+                    expected_body=text(b, "blocks", "text"), field_rowid=integer(f, "fields", "rowid"),
+                    value_rowid=integer(values[0], "field_values", "rowid"),
+                    note_rowid=integer(nr[0], "notes", "rowid"), link_rowid=integer(links[0], "field_notes", "rowid"),
+                    block_rowid=integer(b, "blocks", "rowid"))
+    for key, expected in witness.items():
+        need(observed.get(key) == expected, "FIELD_WITNESS_CHANGED:" + key)
+    return observed
+
+
+def ordinary_note_readback(snapshot, witness):
+    """Read the retained ordinary note's text and image independently."""
+    tables=snapshot["database"]["tables"]
+    for name in ("activities","notes","blocks","media"): need(name in tables,"ORDINARY_TABLE_MISSING:"+name)
+    def cols(name): return tables[name]["columns"]
+    def text(row,table,name): return _typed_scalar(row,cols(table),name,"text")
+    def integer(row,table,name): return _typed_scalar(row,cols(table),name,"integer")
+    activity_id=witness.get("activity_id");note_id=witness.get("note_id")
+    text_id=witness.get("text_block_id");image_id=witness.get("image_block_id")
+    need(type(activity_id) is int and activity_id>0,"ORDINARY_ACTIVITY_ID_INVALID")
+    need(isinstance(note_id,str) and re.fullmatch(UUID_RE,note_id),"ORDINARY_NOTE_ID_NOT_RUNTIME_UUID")
+    need(isinstance(text_id,str) and re.fullmatch(UUID_RE,text_id),"ORDINARY_TEXT_BLOCK_ID_NOT_RUNTIME_UUID")
+    need(isinstance(image_id,str) and re.fullmatch(UUID_RE,image_id),"ORDINARY_IMAGE_BLOCK_ID_NOT_RUNTIME_UUID")
+    nr=[r for r in tables["notes"]["rows"] if text(r,"notes","id")==note_id]
+    need(len(nr)==1 and integer(nr[0],"notes","activity_id")==activity_id and text(nr[0],"notes","title")==witness.get("expected_note_title","Upgrade_activity"),"ORDINARY_NOTE_OWNER_OR_TITLE_MISMATCH")
+    br=[r for r in tables["blocks"]["rows"] if text(r,"blocks","note_id")==note_id]
+    need(len(br)==2,"ORDINARY_NOTE_BLOCK_COUNT")
+    tr=[r for r in br if text(r,"blocks","id")==text_id];ir=[r for r in br if text(r,"blocks","id")==image_id]
+    need(len(tr)==1 and len(ir)==1,"ORDINARY_NOTE_BLOCK_IDS_OR_COUNT")
+    need(text(tr[0],"blocks","kind")=="TEXT" and text(tr[0],"blocks","text")==witness.get("expected_text",ORDINARY_UPGRADE_BODY) and _typed_value(tr[0],cols("blocks"),"asset_id") == ["null", None],"ORDINARY_TEXT_BLOCK_MISMATCH")
+    need(text(ir[0],"blocks","kind")=="IMAGE" and text(ir[0],"blocks","text")=="" and text(ir[0],"blocks","caption")=="" and integer(ir[0],"blocks","private")==0,"ORDINARY_IMAGE_BLOCK_MISMATCH")
+    asset_id=text(ir[0],"blocks","asset_id")
+    media=[r for r in tables["media"]["rows"] if text(r,"media","id")==asset_id]
+    need(len(media)==1 and text(media[0],"media","mime")=="image/png" and integer(media[0],"media","bytes")>0,"ORDINARY_IMAGE_MEDIA_REGISTRY_MISMATCH")
+    need(asset_id in snapshot["media"] and snapshot["media"][asset_id]["bytes"]==integer(media[0],"media","bytes"),"ORDINARY_IMAGE_MEDIA_BYTES_MISMATCH")
+    observed=dict(activity_id=activity_id,note_id=note_id,expected_note_title=text(nr[0],"notes","title"),text_block_id=text_id,image_block_id=image_id,expected_text=text(tr[0],"blocks","text"),image_asset_id=asset_id,note_rowid=integer(nr[0],"notes","rowid"),text_block_rowid=integer(tr[0],"blocks","rowid"),image_block_rowid=integer(ir[0],"blocks","rowid"),image_media_bytes=integer(media[0],"media","bytes"))
+    for key,expected in witness.items(): need(observed.get(key)==expected,"ORDINARY_WITNESS_CHANGED:"+key)
+    return observed
+
+
+def check_ordinary_upgrade(value):
+    witness=value.get("ordinary_witness");need(type(witness) is dict,"UPGRADE_ORDINARY_WITNESS_MISSING")
+    for phase,label in (("before","BEFORE"),("immediate","IMMEDIATE"),("restart","RESTART")):
+        need(ordinary_note_readback(value["snapshots"][phase],witness)==witness,"UPGRADE_ORDINARY_"+label+"_READBACK_MISMATCH")
+
+
+def check_field_upgrade(value):
+    witness = value.get("field_witness")
+    need(type(witness) is dict, "UPGRADE_FIELD_WITNESS_MISSING")
+    for phase, label in (("before", "BEFORE"), ("immediate", "IMMEDIATE"), ("restart", "RESTART")):
+        need(field_upgrade_readback(value["snapshots"][phase], witness) == witness,
+             "UPGRADE_FIELD_" + label + "_READBACK_MISMATCH")
+
+
+def host_ordinary_fixture(state, prefix="99999999"):
+    tables=state["database"]["tables"];note_id=prefix+"-1111-4111-8111-111111111111";text_id=prefix+"-2222-4222-8222-222222222222";image_id=prefix+"-3333-4333-8333-333333333333";asset_id="e"*64
+    tables["notes"]["rows"].append([["integer","8"],["text",note_id],["integer","7"],["text","Upgrade_activity"]])
+    tables["blocks"]["rows"] += [[["integer","9"],["text",note_id],["text",text_id],["integer","0"],["text","TEXT"],["text",ORDINARY_UPGRADE_BODY],["null",None],["text",""],["integer","0"]],[["integer","10"],["text",note_id],["text",image_id],["integer","1"],["text","IMAGE"],["text",""],["text",asset_id],["text",""],["integer","0"]]]
+    tables["media"]=dict(columns=["rowid","id","mime","bytes"],rows=[[["integer","11"],["text",asset_id],["text","image/png"],["integer","3"]]])
+    state["media"][asset_id]=dict(bytes=3,base64="YWJj")
+    return ordinary_note_readback(state,dict(activity_id=7,note_id=note_id,expected_note_title="Upgrade_activity",text_block_id=text_id,image_block_id=image_id,expected_text=ORDINARY_UPGRADE_BODY))
+
+
+def host_field_fixture(state, prefix="11111111"):
+    """Build only an in-memory typed witness for checker selftests, never device data."""
+    field_id = "field-" + prefix + "-1111-4111-8111-111111111111"
+    note_id = prefix + "-2222-4222-8222-222222222222"
+    block_id = prefix + "-3333-4333-8333-333333333333"
+    tables = state["database"]["tables"]
+    tables.update({
+        "categories": dict(columns=["rowid", "id", "name", "position"], rows=[
+            [["integer", "1"], ["integer", "7"], ["text", "Upgrade_category"], ["integer", "0"]]]),
+        "activities": dict(columns=["rowid", "id", "category_id", "application_id", "title", "archived"], rows=[
+            [["integer", "2"], ["integer", "7"], ["integer", "7"], ["null", None], ["text", "Upgrade_activity"], ["integer", "0"]]]),
+        "fields": dict(columns=["rowid", "id", "name", "type", "archived"], rows=[
+            [["integer", "3"], ["text", field_id], ["text", FIELD_UPGRADE_NAME], ["text", "TEXT"], ["integer", "0"]]]),
+        "field_values": dict(columns=["rowid", "activity_id", "field_id", "position", "value"], rows=[
+            [["integer", "4"], ["integer", "7"], ["text", field_id], ["integer", "0"], ["text", FIELD_UPGRADE_VALUE]]]),
+        "notes": dict(columns=["rowid", "id", "activity_id", "title"], rows=[
+            [["integer", "5"], ["text", note_id], ["integer", "7"], ["text", FIELD_UPGRADE_NOTE_TITLE]]]),
+        "field_notes": dict(columns=["rowid", "note_id", "field_id"], rows=[
+            [["integer", "6"], ["text", note_id], ["text", field_id]]]),
+        "blocks": dict(columns=["rowid", "note_id", "id", "position", "kind", "text", "asset_id", "caption", "private"], rows=[
+            [["integer", "7"], ["text", note_id], ["text", block_id], ["integer", "0"], ["text", "TEXT"],
+             ["text", FIELD_UPGRADE_BODY], ["null", None], ["text", ""], ["integer", "0"]]]),
+    })
+    base = dict(field_id=field_id, activity_id=7, activity_title="Upgrade_activity",
+                expected_category="Upgrade_category", field_name=FIELD_UPGRADE_NAME, field_type="TEXT",
+                expected_value=FIELD_UPGRADE_VALUE, note_id=note_id, expected_note_title=FIELD_UPGRADE_NOTE_TITLE,
+                block_id=block_id, expected_body=FIELD_UPGRADE_BODY)
+    return field_upgrade_readback(state, base)
+
 def check_receipt(value, source, run, attempt, api, candidate):
     need(value["status"] == "PASS" and value["scope"] == SCOPE, "UPGRADE_NOT_ACCEPTED")
     need((value["commit"], value["run_id"], value["run_attempt"], value["api"]) ==
@@ -278,6 +449,9 @@ def check_receipt(value, source, run, attempt, api, candidate):
     state_equal(before, value["snapshots"]["immediate"])
     state_equal(before, value["snapshots"]["restart"])
     check_ledger_upgrade(value)
+    check_field_upgrade(value)
+    check_ordinary_upgrade(value)
+    check_business_witnesses(value)
     need(value["release_ready"] is False and value["durable_upgrade_ready"] is False and
          value["current_phone_certificate_compatible"] is False, "UPGRADE_SCOPE_OVERCLAIM")
 
@@ -436,6 +610,97 @@ def seed_legacy_ledger(find,click,shell,ready):
     return {'activity_id':activity,'expected_day':day}
 
 
+def seed_legacy_field(find, click, shell, ready, activity_id):
+    """Create the field, value, linked note and body solely through old UI."""
+    def owned(kind, **attrs):
+        return find(**dict(attrs, package=PACKAGE, enabled="true", **{"class": "android.widget." + kind}))
+    def field(key, **attrs):
+        return owned("EditText", **dict({"content-desc": key}, **attrs))
+    def button(label):
+        click(owned("Button", text=label))
+    def tap_desc(desc):
+        click(find(package=PACKAGE, enabled="true", **{"content-desc": desc}))
+    tap_desc("activity-" + str(activity_id)); ready()
+    tap_desc("activity-fields-" + str(activity_id)); ready(); tap_desc("field-new")
+    click(field("field-name")); field("field-name", focused="true"); shell("input", "text", FIELD_UPGRADE_NAME)
+    field("field-name", text=FIELD_UPGRADE_NAME, focused="true"); tap_desc("field-create"); ready()
+    # The field ID is opaque and generated by the old UI; discover it, never derive it.
+    field_node = find(package=PACKAGE, enabled="true", **{"content-desc-regex": r"^field-value-field-" + UUID_RE})
+    raw = field_node.get("content-desc", "")
+    need(re.fullmatch(r"field-value-field-" + UUID_RE, raw) is not None, "FIELD_UI_ID_NOT_DISCOVERED")
+    field_id = raw[len("field-value-"):]
+    tap_desc("field-edit-" + field_id); ready()
+    click(field("field-value-input")); field("field-value-input", focused="true"); shell("input", "text", FIELD_UPGRADE_VALUE)
+    field("field-value-input", text=FIELD_UPGRADE_VALUE, focused="true"); tap_desc("field-save"); ready()
+    tap_desc("field-notes-" + field_id); ready(); tap_desc("field-note-new")
+    click(field("field-note-title")); field("field-note-title", focused="true"); shell("input", "text", FIELD_UPGRADE_NOTE_TITLE)
+    field("field-note-title", text=FIELD_UPGRADE_NOTE_TITLE, focused="true"); tap_desc("field-note-create"); ready()
+    note_node = find(package=PACKAGE, enabled="true", **{"content-desc-regex": r"^field-note-" + UUID_RE + r"$"})
+    note_raw = note_node.get("content-desc", "")
+    need(re.fullmatch(r"field-note-" + UUID_RE, note_raw) is not None, "FIELD_UI_NOTE_ID_NOT_DISCOVERED")
+    note_id = note_raw[len("field-note-"):]
+    tap_desc("field-note-" + note_id); ready(); button("加入文字")
+    click(field("文字内容")); field("文字内容", focused="true"); shell("input", "text", FIELD_UPGRADE_BODY)
+    field("文字内容", text=FIELD_UPGRADE_BODY, focused="true"); button("保存"); ready()
+    body_node = find(package=PACKAGE, enabled="true", **{"content-desc-regex": r"^note-text-" + UUID_RE + r"$"})
+    body_raw = body_node.get("content-desc", "")
+    need(re.fullmatch(r"note-text-" + UUID_RE, body_raw) is not None, "FIELD_UI_BLOCK_ID_NOT_DISCOVERED")
+    block_id = body_raw[len("note-text-"):]
+    button("返回活动"); ready(); tap_desc("field-notes-back"); ready(); tap_desc("field-back"); ready()
+    owned("Button", **{"content-desc": "activity-fields-" + str(activity_id)})
+    return dict(field_id=field_id, activity_id=activity_id, activity_title="Upgrade_activity",
+                expected_category="Upgrade_category", field_name=FIELD_UPGRADE_NAME, field_type="TEXT",
+                expected_value=FIELD_UPGRADE_VALUE, note_id=note_id, expected_note_title=FIELD_UPGRADE_NOTE_TITLE,
+                block_id=block_id, expected_body=FIELD_UPGRADE_BODY)
+
+
+def seed_legacy_ordinary_note(find,click,shell,ready,activity_id):
+    def owned(kind,**attrs): return find(**dict(attrs,package=PACKAGE,enabled="true",**{"class":"android.widget."+kind}))
+    def field(key,**attrs): return owned("EditText",**dict({"content-desc":key},**attrs))
+    def button(label): click(owned("Button",text=label))
+    def tap_desc(desc): click(find(package=PACKAGE,enabled="true",**{"content-desc":desc}))
+    # CalendarScreen returns to its selected activity detail, not to the list.
+    button("返回活动");ready()
+    owned("Button", **{"content-desc": "activity-fields-" + str(activity_id)})
+    button("笔记");ready()
+    # The fixed old editor selects its first note. Never write the ordinary
+    # fixture into an existing field note: require an empty selected identity.
+    owned("TextView", text="", **{"content-desc": "note-selected-id"})
+    button("加入文字")
+    click(field("文字内容"));field("文字内容",focused="true");shell("input","text",ORDINARY_UPGRADE_BODY);field("文字内容",text=ORDINARY_UPGRADE_BODY,focused="true");button("保存");ready()
+    note_id=find(package=PACKAGE,enabled="true",**{"content-desc":"note-selected-id"}).get("text","");need(re.fullmatch(UUID_RE,note_id),"ORDINARY_UI_NOTE_ID_NOT_DISCOVERED")
+    text_node=find(package=PACKAGE,enabled="true",**{"content-desc-regex":r"^note-text-"+UUID_RE+r"$"});text_raw=text_node.get("content-desc","");text_id=text_raw[len("note-text-"):];need(re.fullmatch(UUID_RE,text_id) and text_node.get("text")==ORDINARY_UPGRADE_BODY,"ORDINARY_UI_TEXT_NOT_READ_BACK")
+    button("加入图片");button("加入合成图");ready();image_node=find(package=PACKAGE,enabled="true",**{"content-desc-regex":r"^note-image-"+UUID_RE+r"$"});image_raw=image_node.get("content-desc","");image_id=image_raw[len("note-image-"):];need(re.fullmatch(UUID_RE,image_id),"ORDINARY_UI_IMAGE_BLOCK_ID_NOT_DISCOVERED")
+    button("返回活动");ready()
+    owned("Button", **{"content-desc": "activity-fields-" + str(activity_id)})
+    button("返回分类");ready()
+    return dict(activity_id=activity_id,note_id=note_id,expected_note_title="Upgrade_activity",text_block_id=text_id,image_block_id=image_id,expected_text=ORDINARY_UPGRADE_BODY)
+
+
+def check_business_witnesses(value):
+    ledger, linked, plain = (value[k] for k in ("ledger_witness", "field_witness", "ordinary_witness"))
+    need(ledger["activity_id"] == linked["activity_id"] == plain["activity_id"], "LEDGER_FIELD_ORDINARY_ACTIVITY_MISMATCH")
+    need(linked["note_id"] != plain["note_id"] and
+         len({linked["block_id"], plain["text_block_id"], plain["image_block_id"]}) == 3,
+         "UPGRADE_ORDINARY_FIELD_IDENTITIES_OVERLAP")
+    need((linked["field_name"], linked["field_type"], linked["expected_value"], linked["expected_body"],
+          linked["expected_note_title"], linked["activity_title"], linked["expected_category"]) ==
+         (FIELD_UPGRADE_NAME, "TEXT", FIELD_UPGRADE_VALUE, FIELD_UPGRADE_BODY,
+          FIELD_UPGRADE_NOTE_TITLE, "Upgrade_activity", "Upgrade_category") and
+         (plain["expected_note_title"], plain["expected_text"]) == ("Upgrade_activity", ORDINARY_UPGRADE_BODY),
+         "UPGRADE_NONEMPTY_FIXTURE_EXPECTATIONS_CHANGED")
+
+
+def seed_legacy_business(find, click, shell, ready):
+    ledger = seed_legacy_ledger(find, click, shell, ready)
+    activity = ledger["activity_id"]
+    plain = seed_legacy_ordinary_note(find, click, shell, ready, activity)
+    linked = seed_legacy_field(find, click, shell, ready, activity)
+    need(linked["note_id"] != plain["note_id"], "UPGRADE_ORDINARY_FIELD_IDENTITIES_OVERLAP")
+    return ledger, plain, linked
+
+
+
 def android():
     import time
     import xml.etree.ElementTree as ET
@@ -553,11 +818,13 @@ def android():
         def nodes():
             return list(ET.fromstring(observer.dump()).iter("node"))
         def find(**attrs):
+            pattern = attrs.pop("content-desc-regex", None)
             deadline = time.monotonic() + 20
             current = []
             while time.monotonic() < deadline:
                 current = nodes()
-                found = [n for n in current if all(n.get(k) == v for k, v in attrs.items())]
+                found = [n for n in current if all(n.get(k) == v for k, v in attrs.items()) and
+                         (pattern is None or re.fullmatch(pattern, n.get("content-desc", "")) is not None)]
                 need(len(found) <= 1, "AMBIGUOUS_UPGRADE_CONTROL")
                 if found:
                     return found[0]
@@ -591,17 +858,16 @@ def android():
                  "ONE_SYNTHETIC_CATEGORY")
             click(controls[0]); touch("活动名称"); shell("input", "text", "Upgrade_activity")
             tap("保存"); ready()
-            ledger_ui = seed_legacy_ledger(find,click,shell,ready)
-            tap("返回活动"); ready()
-            tap("笔记"); ready(); need(find(**{"content-desc": "note-current"}).get("package") == PACKAGE, "NOTE_EDITOR_NOT_OPENED")
-            tap("加入文字"); touch("文字内容"); shell("input", "text", "Upgrade_keep_text")
-            tap("保存"); ready(); tap("加入图片"); tap("加入合成图"); ready()
+            ledger_ui, ordinary_ui, field_ui = seed_legacy_business(find,click,shell,ready)
             stop()
             before = snapshot("before")
             tables = before["database"]["tables"]
             result['ledger_witness']=ledger_upgrade_readback(before,ledger_ui)
-            need(len(tables["todos"]["rows"]) == 1 and len(tables["notes"]["rows"]) == 1 and
-                 len(tables["blocks"]["rows"]) == 2 and len(before["media"]) == 1,
+            result['field_witness']=field_upgrade_readback(before,field_ui)
+            result['ordinary_witness']=ordinary_note_readback(before,ordinary_ui)
+            check_business_witnesses(result)
+            need(len(tables["todos"]["rows"]) == 1 and len(tables["notes"]["rows"]) == 2 and
+                 len(tables["blocks"]["rows"]) == 3 and len(before["media"]) == 1,
                  "SYNTHETIC_FIXTURE_POPULATION")
             need(any(["text", "Upgrade_keep_text"] in row for row in tables["blocks"]["rows"]) and
                  any(["text", "Upgrade_keep_todo"] in row for row in tables["todos"]["rows"]),
@@ -1120,7 +1386,87 @@ def ledger_ui_helper_selftest():
     print('LEDGER_UI_HELPER_HOST 1 positive, 8 refusals on the actual callable; no Android')
 
 
+def legacy_field_seed_host_selftest():
+    """Call the production seed helper against the old FieldScreen/NoteEditor
+    accessibility contract. This is a UI-control double, not an Android claim."""
+    import copy
+    def run(field_tag_mode="actual"):
+        field_id="field-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        note_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        block_id="cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+        state=["list"];active=[None];focused=[None];closed=[False];events=[];values={}
+        def node(kind,text="",desc="",**extra):
+            value=dict(package=PACKAGE,enabled="true",text=values.get(desc,text) if kind=="EditText" else text,**{"class":"android.widget."+kind,"content-desc":desc})
+            value.update(extra);return value
+        def controls():
+            page=state[0];out=[]
+            if page=="list":
+                out += [node("Button","Upgrade_activity","activity-7")]
+            elif page=="detail":
+                out += [node("Button","字段","activity-fields-7"),node("Button","笔记","")]
+            elif page=="fields":
+                desc="field-value-"+field_id if field_tag_mode=="actual" else "field-value-"+field_id[len("field-"):]
+                out += [node("Button","新建字段","field-new"),node("Button","返回活动","field-back"),node("TextView",FIELD_UPGRADE_VALUE,desc),node("Button","填写 / 修改","field-edit-"+field_id),node("Button","字段笔记","field-notes-"+field_id)]
+            elif page=="create-field":
+                out += [node("EditText","","field-name"),node("Button","创建字段","field-create")]
+            elif page=="edit-field":
+                out += [node("EditText","","field-value-input"),node("Button","保存值","field-save")]
+            elif page=="notes":
+                out += [node("Button",FIELD_UPGRADE_NOTE_TITLE+" · "+note_id,"field-note-"+note_id),node("Button","新建字段笔记","field-note-new"),node("Button","返回字段","field-notes-back")]
+            elif page=="create-note":
+                out += [node("EditText","","field-note-title"),node("Button","创建并关联","field-note-create")]
+            elif page in ("note","note-saved"):
+                out += [node("Button","返回活动",""),node("Button","加入文字","")]
+                if page=="note-saved": out += [node("TextView",FIELD_UPGRADE_BODY,"note-text-"+block_id)]
+            elif page=="text-dialog":
+                out += [node("EditText","","文字内容"),node("Button","保存","")]
+            return out
+        def find(**attrs):
+            pattern=attrs.pop("content-desc-regex",None)
+            # Match the string-valued Android hierarchy; focus is not optional.
+            all_nodes=controls()
+            for x in all_nodes:
+                if x.get("class")=="android.widget.EditText":
+                    x["focused"]="true" if x.get("content-desc")==focused[0] else "false"
+            found=[x for x in all_nodes if all(x.get(k)==v for k,v in attrs.items()) and (pattern is None or re.fullmatch(pattern,x.get("content-desc","")) is not None)]
+            need(len(found)==1,"HOST_SEED_CONTROL_CONTRACT:"+repr(attrs));return found[0]
+        def click(item):
+            desc=item.get("content-desc","");text=item.get("text","");events.append((state[0],text,desc))
+            if desc=="activity-7":state[0]="detail"
+            elif desc=="activity-fields-7":state[0]="fields"
+            elif desc=="field-new":state[0]="create-field"
+            elif desc=="field-create":state[0]="fields"
+            elif desc=="field-edit-"+field_id:state[0]="edit-field"
+            elif desc=="field-save":state[0]="fields"
+            elif desc=="field-notes-"+field_id:state[0]="notes"
+            elif desc=="field-note-new":state[0]="create-note"
+            elif desc=="field-note-create":state[0]="notes"
+            elif desc=="field-note-"+note_id:state[0]="note"
+            elif text=="加入文字":state[0]="text-dialog"
+            elif text=="保存" and state[0]=="text-dialog":state[0]="note-saved"
+            elif text=="返回活动" and state[0]=="note-saved":state[0]="notes"
+            elif desc=="field-notes-back":state[0]="fields"
+            elif desc=="field-back":state[0]="detail";closed[0]=True
+            if item.get("class")=="android.widget.EditText":active[0]=item;focused[0]=desc
+        def shell(*args):
+            need(args[:2]==("input","text"),"HOST_SEED_INPUT_CONTRACT");active[0]["text"]=args[-1];values[active[0].get("content-desc")]=args[-1]
+        witness=seed_legacy_field(find,click,shell,lambda:None,7)
+        need(closed[0] and state[0]=="detail","FIELD_SEED_CLOSE_PATH")
+        need(witness["field_id"]==field_id and witness["note_id"]==note_id and witness["block_id"]==block_id,"FIELD_SEED_DYNAMIC_IDS")
+        need([e[2] for e in events].count("field-create")==1 and [e[2] for e in events].count("field-note-create")==1,"FIELD_SEED_SINGLE_SUBMIT")
+        return witness
+    actual_tag="field-value-field-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    need(re.fullmatch(r"field-value-"+UUID_RE, actual_tag) is None,"LEGACY_FIELD_TAG_BUG_NOT_WITNESSED")
+    need(re.fullmatch(r"field-value-field-"+UUID_RE, actual_tag) is not None,"REVISED_FIELD_TAG_PATTERN")
+    run("actual")
+    try: run("bare")
+    except AssertionError: pass
+    else: raise AssertionError("FIELD_SEED_BARE_UUID_NEGATIVE_SURVIVED")
+    print("FIELD_SEED_HOST legacy_pattern_failed=1 revised_pattern_passed=1 actual_tags=1 bare_uuid_rejected=1 close_path=1; UI_DOUBLE_NOT_ANDROID")
+
+
 def selftest():
+    legacy_field_seed_host_selftest()
     ledger_ui_helper_selftest()
     baseline_transfer_selftest()
     metadata_selftest()
@@ -1213,6 +1559,8 @@ def selftest():
     payload=_ledger_payload(eid,7,"2026-09-01","EXPENSE",LEDGER_UPGRADE_CENTS,LEDGER_UPGRADE_MEMO)
     state["database"]["tables"]["ledger"]["rows"]=[[["integer", "2"],["text",eid],["integer","7"],["text","2026-09-01"],["text","EXPENSE"],["integer","1250"],["text",LEDGER_UPGRADE_MEMO],["text",bid],["integer","0"]]]
     state["database"]["tables"]["batches"]["rows"]=[[["integer","3"],["text",bid],["blob",base64.b64encode(payload).decode()],["integer","1"],["integer","0"]]]
+    field_witness=host_field_fixture(state)
+    ordinary_witness=host_ordinary_fixture(state)
     witness=dict(entry_id=eid,batch_id=bid,activity_id=7,expected_day="2026-09-01",day="2026-09-01",kind="EXPENSE",cents=1250,memo=LEDGER_UPGRADE_MEMO,position=0,ledger_rowid=2,batch_rowid=3,revision=1,payload_sha256=digest(payload))
     receipt = dict(status="PASS", scope=SCOPE, commit="e" * 40, run_id="12",
                    run_attempt="1", api=26, old_source=OLD_SOURCE, labels=LABELS[:],
@@ -1221,7 +1569,7 @@ def selftest():
                              dict(args=["install", "-r", "-t", "upgrade-evidence/candidate.apk"],
                                   returncode=0, attempts=1)],
                    old_apk=meta, new_apk=dict(meta, bytes=14, sha256="c" * 64),
-                   installed=dict(old_apk="b" * 64, new_apk="c" * 64), ledger_witness=witness,
+                   installed=dict(old_apk="b" * 64, new_apk="c" * 64), ledger_witness=witness, field_witness=field_witness, ordinary_witness=ordinary_witness,
                    snapshots={p: copy.deepcopy(state) for p in ("before", "immediate", "restart")},
                    release_ready=False, durable_upgrade_ready=False,
                    current_phone_certificate_compatible=False)
@@ -1230,6 +1578,17 @@ def selftest():
         checker(value, "e" * 40, "12", "1", 26, candidate)
 
     check(receipt); positives += 1
+    empty_field = copy.deepcopy(receipt); empty_field.pop("field_witness")
+    rejected(lambda: check(empty_field), "UPGRADE_FIELD_WITNESS_MISSING")
+    negatives += 1
+    # Separately fixed expectations reject a self-consistent but wrong witness.
+    for who, key, wrong, why in [
+        ("ledger_witness", "activity_id", 42, "LEDGER_FIELD_ORDINARY_ACTIVITY_MISMATCH"),
+        ("ordinary_witness", "note_id", field_witness["note_id"], "UPGRADE_ORDINARY_FIELD_IDENTITIES_OVERLAP"),
+        ("field_witness", "expected_body", "Wrong", "UPGRADE_NONEMPTY_FIXTURE_EXPECTATIONS_CHANGED"),
+    ]:
+        bad = copy.deepcopy(receipt); bad[who][key] = wrong
+        rejected(lambda: check_business_witnesses(bad), why); negatives += 1
     cases = []
     for key, value, reason in [
         ("status", "NOT_VERIFIED", "UPGRADE_NOT_ACCEPTED"),
@@ -1272,6 +1631,8 @@ def selftest():
         # checker always invokes check_ledger_upgrade; its own red/green cases
         # are exercised below and are never disabled in android/report paths.
         namespace["check_ledger_upgrade"] = lambda value: None
+        namespace["check_field_upgrade"] = lambda value: None
+        namespace["check_ordinary_upgrade"] = lambda value: None
         exec(compile(inspect.getsource(check_receipt), "<receipt-with-mutant-isolated>", "exec"), namespace)
         mutant = namespace["check_receipt"]
         check(receipt, mutant)
@@ -1318,6 +1679,17 @@ def selftest():
         try: ledger_upgrade_readback(bad,witness)
         except AssertionError: negatives += 1
         else: raise AssertionError("LEDGER_NEGATIVE_SURVIVED:"+name)
+    field_mutations = []
+    bad = copy.deepcopy(field_witness); bad["field_id"] = "field-22222222-2222-4222-8222-222222222222"
+    field_mutations.append(("wrong_field_id", bad, state))
+    bad_state = copy.deepcopy(state); bad_state["database"]["tables"]["blocks"]["rows"][0][5] = ["text", "Wrong body"]
+    field_mutations.append(("wrong_body", field_witness, bad_state))
+    bad_state = copy.deepcopy(state); bad_state["database"]["tables"]["categories"]["rows"][0][2] = ["text", "Wrong category"]
+    field_mutations.append(("wrong_category", field_witness, bad_state))
+    for name, bad_witness, bad_state in field_mutations:
+        try: field_upgrade_readback(bad_state, bad_witness)
+        except AssertionError: negatives += 1
+        else: raise AssertionError("FIELD_NEGATIVE_SURVIVED:" + name)
     result = dict(status="PASS", positive=positives+1, negative=negatives,
                   witnessed_mutants=mutants, scope="HOST_ONLY_NOT_ANDROID_OR_SIGNING_ACCEPTANCE")
     print("UPGRADE_HOST " + json.dumps(result, sort_keys=True))
@@ -1498,6 +1870,8 @@ def upgrade_report_selftest():
     state["database"]["tables"]["ledger"]["rows"]=[[["integer", "2"],["text",eid],["integer","7"],["text","2026-09-01"],["text","EXPENSE"],["integer","1250"],["text",LEDGER_UPGRADE_MEMO],["text",bid],["integer","0"]]]
     state["database"]["tables"]["batches"]["rows"]=[[["integer","3"],["text",bid],["blob",base64.b64encode(ledger_bytes).decode()],["integer","1"],["integer","0"]]]
     witness=dict(entry_id=eid,batch_id=bid,activity_id=7,expected_day="2026-09-01",day="2026-09-01",kind="EXPENSE",cents=1250,memo=LEDGER_UPGRADE_MEMO,position=0,ledger_rowid=2,batch_rowid=3,revision=1,payload_sha256=digest(ledger_bytes))
+    field_witness=host_field_fixture(state, prefix="33333333")
+    ordinary_witness=host_ordinary_fixture(state, prefix="77777777")
     def sample(api):
         return dict(status="PASS", scope=SCOPE, commit=source, run_id=run, run_attempt=attempt, baseline_input=seal.copy(),
                     api=api, old_source=OLD_SOURCE, labels=LABELS[:],
@@ -1506,7 +1880,7 @@ def upgrade_report_selftest():
                               dict(args=["install", "-r", "-t", "upgrade-evidence/candidate.apk"],
                                    returncode=0, attempts=1)],
                     old_apk=identity, new_apk=dict(identity, bytes=14, sha256="c" * 64),
-                    installed=dict(old_apk=identity["sha256"], new_apk="c" * 64), ledger_witness=witness,
+                    installed=dict(old_apk=identity["sha256"], new_apk="c" * 64), ledger_witness=witness, field_witness=field_witness, ordinary_witness=ordinary_witness,
                     snapshots={p: copy.deepcopy(state) for p in ("before", "immediate", "restart")},
                     release_ready=False, durable_upgrade_ready=False,
                     current_phone_certificate_compatible=False)

@@ -2723,12 +2723,18 @@ def activity_search_host_selftest():
         def ids(term,arch,cursor=0):return [x[0] for x in db.execute(query,(str(cursor),'1' if arch else '0',term))]
         for term,arch,want in [('晨',False,[72,74]),('晨',True,[72,74,75]),('🌱',False,[72,74]),('%_',True,[79]),("O'B",False,[79]),('café',False,[79]),('不在标题',True,[]),('家庭',True,[]),('读书',True,[])]:assert ids(term,arch)==want,(term,arch);tests.append(term)
         assert ids('连续',False)==list(range(200,225)) and ids('连续',False,223)==list(range(224,231));assert db.execute(one,('74',)).fetchall()==[(74,5,'工作','晨读🌱',0)] and not db.execute(one,('2',)).fetchall() and list(db.iterdump())==before
-    sample=''.join('ACTIVITY_SEARCH_NATIVE '+label+' PASS\n' for label in SEARCH_LABELS)+'DEVICE_DATABASE_RESULT activity_search 2/2 PASS\nINSTRUMENTATION_CODE: -1\n';search_native_receipt(sample);bad=[sample.replace(label,'absent',1) for label in SEARCH_LABELS]+[sample.replace('-1','0'),sample.replace('2/2','1/2'),sample.replace('DEVICE_DATABASE_RESULT','DEVICE_DATABASE_FAILED\nDEVICE_DATABASE_RESULT'),sample.replace(SEARCH_LABELS[1],SEARCH_LABELS[0])]
+    sample=''.join('ACTIVITY_SEARCH_NATIVE '+label+' PASS\n' for label in SEARCH_LABELS)+'DEVICE_DATABASE_RESULT activity_search 2/2 PASS\nINSTRUMENTATION_CODE: -1\n';search_native_receipt(sample);old_rejected=False
+    try:search_native_receipt(sample,require_v3=True)
+    except AssertionError:old_rejected=True
+    assert old_rejected,'old schema4-only receipt must not satisfy schema3 tail'
+    tail='ACTIVITY_SEARCH_V3_SCOPE schema=3 user_version=3 read_only=true\n'+''.join('ACTIVITY_SEARCH_V3_NATIVE '+label+' PASS\n' for label in SEARCH_V3_LABELS)+'ACTIVITY_SEARCH_V3_RESULT schema3 2/2 PASS\n'
+    v3sample=sample.replace('DEVICE_DATABASE_RESULT',tail+'DEVICE_DATABASE_RESULT');search_native_receipt(v3sample,require_v3=True)
+    bad=[v3sample.replace(label,'absent',1) for label in (*SEARCH_LABELS,*SEARCH_V3_LABELS)]+[v3sample.replace('-1','0'),v3sample.replace('2/2','1/2'),v3sample.replace('DEVICE_DATABASE_RESULT','DEVICE_DATABASE_FAILED\nDEVICE_DATABASE_RESULT'),v3sample.replace(SEARCH_LABELS[1],SEARCH_LABELS[0]),v3sample.replace('user_version=3','user_version=4'),sample+tail,v3sample+tail]
     for v in bad:
-        try:search_native_receipt(v)
+        try:search_native_receipt(v,require_v3=True)
         except AssertionError:continue
         raise AssertionError('false search acceptance')
-    print('ACTIVITY_SEARCH_HOST 9 literal result sets, 2 pages, stable-ID relookup and readonly cells, %d receipt negatives; not Android'%len(bad),flush=True)
+    print('ACTIVITY_SEARCH_HOST 9 literal result sets, 2 pages, stable-ID relookup and readonly cells, old-v4-preserved, %d receipt negatives; not Android'%len(bad),flush=True)
 
 TEMPLATE_LABELS=('archived_nullable_sibling_and_stale_preview_readonly','owned_native_preview_cancel_all_cells_unchanged','new_id_only_ordered_structure_no_fields_notes_money_marks_or_media_copy','independent_edit_reopen_and_backup_preserve_source_and_copy')
 
@@ -2769,7 +2775,7 @@ def verify_activity_schedule_device(adb):
     print(output,flush=True);Path('device-activity-schedule.txt').write_text(output);parse(output,API)
 
 def verify_oriented_photo_device(adb):
-    from verify_oriented_photos import parse_receipt
+    from verify_oriented_photos import parse_current_receipt as parse_receipt
     out=run_database_phase([adb,'-s',SERIAL,'shell','am','instrument','-w','-r','-e','phase','oriented_photo','-e','expectedApi',str(API),PKG+'.test/com.supercubegame.pockettodo.V12DeviceTest'],timeout=120,capture=True,phase='oriented-photo').stdout
     Path('device-oriented-photo.txt').write_text(out);print(out,flush=True);parse_receipt(out,API)
 
@@ -3060,22 +3066,30 @@ def legacy_public_fixture(adb):
 
 def verify_calendar_batch_device(adb):
     """Separate phase before the original seed/reopen. Keep its raw receipt even if another phase fails."""
-    expected=['schema3_atomic_replay_owner_and_undo_guards','preview_and_cancel_preserve_all_business_cells','six_ordered_rows_one_key_zero_missing_leap_four_kinds','undo_cancel_then_exact_batch_only_and_reopen']
+    expected=['schema3_atomic_replay_owner_and_undo_guards','preview_and_cancel_preserve_all_business_cells','six_ordered_rows_one_key_zero_missing_leap_four_kinds','undo_cancel_then_exact_batch_only_and_reopen','same_amount_sibling_and_batch_survive_undo_and_reopen']
     out=run_database_phase([adb,'-s',SERIAL,'shell','am','instrument','-w','-r','-e','phase','calendar_batch','-e','expectedApi',str(API),PKG+'.test/com.supercubegame.pockettodo.V12DeviceTest'],timeout=125,capture=True,phase='calendar-batch').stdout
     Path('device-calendar-batch.txt').write_text(out);print(out,flush=True)
-    labels=re.findall(r'(?m)^(?:INSTRUMENTATION_RESULT: stream=)?CALENDAR_BATCH_NATIVE ([a-z0-9_]+) PASS\s*$',out)
-    assert re.findall(r'(?m)^INSTRUMENTATION_CODE: (-?\d+)\s*$',out)==['-1'] and 'DEVICE_DATABASE_FAILED' not in out and labels==expected and 'DEVICE_DATABASE_RESULT calendar_batch 2/2 PASS' in out,'calendar native phase not accepted; see device-calendar-batch.txt'
+    lines=[s.removeprefix('INSTRUMENTATION_RESULT: stream=') for s in out.splitlines()]
+    actual=[s for s in lines if s.startswith(('CALENDAR_BATCH_NATIVE ', 'DEVICE_DATABASE_RESULT ', 'INSTRUMENTATION_CODE:'))]
+    terminal=['DEVICE_DATABASE_RESULT calendar_batch 2/2 PASS','INSTRUMENTATION_CODE: -1']
+    assert actual==['CALENDAR_BATCH_NATIVE '+label+' PASS' for label in expected]+terminal and not re.search(r'DEVICE_DATABASE_FAILED|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|AssertionError:',out),'calendar native phase not accepted; see device-calendar-batch.txt'
 
 
 SEARCH_LABELS=('empty_query_and_two_distinct_active_identities','spoken_identity_and_detached_result_cannot_navigate','open_second_and_archived_id_back_preserves_scope','literal_symbols_unicode_and_no_private_body_results','keyset_pages_exact_no_drops_or_duplicates','unchanged_all_cells_reopen_and_independent_backup_restore')
 
-def search_native_receipt(out):
+SEARCH_V3_LABELS=('schema3_user_version_same_name_ids_query_scope_no_write','schema3_reopen_backup_restore_zero_change')
+def search_native_receipt(out,require_v3=False):
     labels=tuple(re.findall(r'(?m)^(?:INSTRUMENTATION_RESULT: stream=)?ACTIVITY_SEARCH_NATIVE ([a-z0-9_]+) PASS\s*$',out));codes=re.findall(r'(?m)^INSTRUMENTATION_CODE: (-?\d+)\s*$',out)
     if labels!=SEARCH_LABELS or codes!=['-1'] or 'DEVICE_DATABASE_FAILED' in out or not re.search(r'(?m)^DEVICE_DATABASE_RESULT activity_search 2/2 PASS\s*$',out):raise AssertionError('activity search device contract not verified')
+    if require_v3:
+        ordered=[s.removeprefix('INSTRUMENTATION_RESULT: stream=') for s in out.splitlines()]
+        actual=[s for s in ordered if s.startswith(('ACTIVITY_SEARCH_', 'DEVICE_DATABASE_RESULT', 'INSTRUMENTATION_CODE:'))]
+        expected=['ACTIVITY_SEARCH_NATIVE '+s+' PASS' for s in SEARCH_LABELS]+['ACTIVITY_SEARCH_V3_SCOPE schema=3 user_version=3 read_only=true']+['ACTIVITY_SEARCH_V3_NATIVE '+s+' PASS' for s in SEARCH_V3_LABELS]+['ACTIVITY_SEARCH_V3_RESULT schema3 2/2 PASS','DEVICE_DATABASE_RESULT activity_search 2/2 PASS','INSTRUMENTATION_CODE: -1']
+        if actual!=expected or re.search(r'INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|AssertionError:',out):raise AssertionError('schema3 activity search tail missing/out of order; see device-activity-search.txt')
 
 def verify_search_device(adb):
     out=run_database_phase([adb,'-s',SERIAL,'shell','am','instrument','-w','-r','-e','phase','activity_search','-e','expectedApi',str(API),PKG+'.test/com.supercubegame.pockettodo.V12DeviceTest'],timeout=120,capture=True,phase='activity-search').stdout
-    Path('device-activity-search.txt').write_text(out);print(out,flush=True);search_native_receipt(out)
+    Path('device-activity-search.txt').write_text(out);print(out,flush=True);search_native_receipt(out,require_v3=True)
 
 def verify_database(adb):
     apks = list(Path('build/outputs/apk/debug').glob('*.apk'))
@@ -3261,18 +3275,28 @@ def full_native_observer_selftest(native=verify_native_ui):
                 if mode=='start':raise primary
                 self.receipt.update(status='ACTIVE',scope='CI_PERSISTENT_READONLY_UI_NOT_PRODUCT_OR_ROOT_CAUSE_PROOF',
                     commit='a'*40,run_id='12',run_attempt='1',api=26,nonce='b'*32,
-                    dex_sha256='c'*64,starts=1,reconnects=0,reads=0,last_sequence=0,exit_code=0)
+                    dex_sha256='c'*64,starts=1,reconnects=0,reads=0,last_sequence=0,exit_code=0,
+                    request_count=0,first_request=None,last_attempt='NONE',last_write='NOT_ATTEMPTED',
+                    last_response='NOT_RECEIVED',shutdown_stage='READY_RECEIVED',shutdown_trace=['READY_RECEIVED'])
                 return self
             def dump(self):
                 events.append('dump')
                 if mode=='dump':raise primary
                 raw='<hierarchy><node text="fresh"/></hierarchy>'
                 self.receipt['reads']+=1;self.receipt['last_sequence']+=1
+                n=self.receipt['reads'];request={'seq':n,'op':'DUMP'}
+                if self.receipt['first_request'] is None:self.receipt['first_request']=request.copy()
+                self.receipt.update(request_count=n,last_request=request,last_attempt='ATTEMPTED',last_write='OK',last_response='OK')
                 self.receipt['last_xml_sha256']=hashlib.sha256(raw.encode()).hexdigest()
                 return raw
             def close(self,primary_failed=False):
                 events.append(('close',primary_failed))
                 if mode in ('close','both'):raise close_error
+                if not primary_failed:
+                    n=self.receipt['reads']+1
+                    self.receipt.update(request_count=n,last_request={'seq':n,'op':'STOP'},last_attempt='ATTEMPTED',
+                        last_write='OK',last_response='BYE',shutdown_stage='PROCESS_EXIT_ZERO',
+                        shutdown_trace=['READY_RECEIVED','STOP_REQUESTED','BYE_RECEIVED_AFTER_DISCONNECT','STDIN_CLOSED','PROCESS_EXIT_OBSERVED','PROCESS_EXIT_ZERO'])
                 self.receipt['status']='CLOSED'
         with tempfile.TemporaryDirectory(prefix='full-native-wiring-') as tmp:
             root=Path(tmp)

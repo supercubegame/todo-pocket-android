@@ -17,6 +17,12 @@ import xml.etree.ElementTree as ET
 
 MAX_XML = 4 * 1024 * 1024
 MAX_LINE = MAX_XML * 2
+REQUEST_WRITE_STATES = ("NOT_ATTEMPTED", "OK", "FAILED")
+RESPONSE_STATES = ("NOT_RECEIVED", "OK", "BYE", "PEER_ERROR", "NO_USABLE_RECEIPT")
+
+
+class PeerResponseError(RuntimeError):
+    """A verified PTO1 ERROR frame; payload is deliberately not retained."""
 
 
 def require_ci(env, serial, qemu, api):
@@ -40,7 +46,9 @@ def decode_frame(line, nonce, seq, expected):
         raise ValueError("observer payload limit")
     text = payload.decode("utf-8", errors="strict")
     if parts[3] != expected:
-        raise RuntimeError("observer response "+parts[3]+": "+text[:4000])
+        if parts[3] == "ERROR":
+            raise PeerResponseError("observer peer ERROR frame")
+        raise RuntimeError("observer response state mismatch")
     if expected == "OK":
         if "<!" in text:
             raise ValueError("observer DTD/entity/declaration refused")
@@ -268,6 +276,13 @@ def validate_receipt(receipt, binding, xml, reads):
     for key,value in dict(starts=1,reconnects=0,reads=reads,last_sequence=reads,exit_code=0).items():
         assert type(receipt[key]) is int and receipt[key]==value
     assert not any(key in receipt for key in ("error","close_error","cleanup_errors"))
+    assert receipt["request_count"]==reads+1 and receipt["last_attempt"]=="ATTEMPTED"
+    assert receipt["first_request"]["seq"]==1 and receipt["first_request"]["op"]=="DUMP"
+    assert receipt["last_request"]=={"seq":reads+1,"op":"STOP"}
+    assert receipt["last_write"]=="OK" and receipt["last_response"]=="BYE"
+    assert receipt["shutdown_stage"]=="PROCESS_EXIT_ZERO"
+    assert receipt["shutdown_trace"][-4:]==["BYE_RECEIVED_AFTER_DISCONNECT","STDIN_CLOSED",
+        "PROCESS_EXIT_OBSERVED","PROCESS_EXIT_ZERO"]
     assert isinstance(xml,bytes) and 0<len(xml)<=MAX_XML
     text=xml.decode("utf-8",errors="strict")
     assert "<!" not in text
@@ -285,7 +300,15 @@ class Observer:
         self.nonce=uuid.uuid4().hex;self.seq=0;self.failed=False;self.closed=False
         self.binding=None
         receipt.update(status="NOT_STARTED",scope="CI_PERSISTENT_READONLY_UI_NOT_PRODUCT_OR_ROOT_CAUSE_PROOF",
-                       nonce=self.nonce,starts=0,reads=0,reconnects=0)
+                       nonce=self.nonce,starts=0,reads=0,reconnects=0,
+                       request_count=0,first_request=None,last_request=None,last_attempt="NONE",
+                       last_write="NOT_ATTEMPTED",last_response="NOT_RECEIVED",
+                       shutdown_stage="NOT_STARTED",shutdown_trace=[])
+
+    def _stage(self, value):
+        # Keep the close protocol observable without retaining XML or replaying an op.
+        self.receipt["shutdown_stage"] = value
+        self.receipt.setdefault("shutdown_trace", []).append(value)
 
     def command(self,*args,timeout=40):
         p=subprocess.run(self.prefix+list(args),stdin=subprocess.DEVNULL,capture_output=True,timeout=timeout)
@@ -332,6 +355,7 @@ class Observer:
             self.pipe=LinePipe(self.process)
             ready=decode_frame(self.pipe.read(40),self.nonce,0,"READY")
             if ready!=str(self.api):raise RuntimeError("observer API handshake mismatch")
+            self._stage("READY_RECEIVED")
             self.receipt["status"]="ACTIVE"
             return self
         except BaseException as exc:
@@ -343,9 +367,33 @@ class Observer:
         if self.failed or self.closed or self.process is None or self.process.poll() is not None:
             raise RuntimeError("observer is not live")
         self.seq+=1
-        self.process.stdin.write((self.nonce+" "+str(self.seq)+" "+op+"\n").encode())
-        self.process.stdin.flush()
-        return decode_frame(self.pipe.read(40),self.nonce,self.seq,state)
+        request={"seq":self.seq,"op":op}
+        self.receipt["request_count"] = self.seq
+        self.receipt["last_attempt"] = "ATTEMPTED"
+        if self.receipt.get("first_request") is None:
+            self.receipt["first_request"] = request.copy()
+        self.receipt["last_request"] = request.copy()
+        self.receipt["last_write"] = "NOT_ATTEMPTED"
+        self.receipt["last_response"] = "NOT_RECEIVED"
+        try:
+            self.process.stdin.write((self.nonce+" "+str(self.seq)+" "+op+"\n").encode())
+            self.process.stdin.flush()
+            self.receipt["last_write"] = "OK"
+        except BaseException:
+            self.receipt["last_write"] = "FAILED"
+            raise
+        try:
+            text=decode_frame(self.pipe.read(40),self.nonce,self.seq,state)
+        except PeerResponseError:
+            self.receipt["last_response"] = "PEER_ERROR"
+            raise
+        except BaseException:
+            # Write succeeded, but no usable verified response was obtained.
+            # This covers EOF, timeout and malformed/identity-invalid frames.
+            self.receipt["last_response"] = "NO_USABLE_RECEIPT"
+            raise
+        self.receipt["last_response"] = "BYE" if state == "BYE" else "OK"
+        return text
 
     def dump(self):
         try:
@@ -365,13 +413,22 @@ class Observer:
         try:
             if self.process is not None:
                 if self.failed:
+                    self._stage("FAILED_NO_STOP")
                     raise RuntimeError("observer failed before shutdown")
+                self._stage("STOP_REQUESTED")
                 if self._request("STOP","BYE")!="closed":
+                    self._stage("STOP_ACK_MISMATCH")
                     raise RuntimeError("observer shutdown acknowledgment mismatch")
+                self._stage("BYE_RECEIVED_AFTER_DISCONNECT")
                 self.process.stdin.close()
+                self._stage("STDIN_CLOSED")
                 code=self.process.wait(timeout=5)
                 self.receipt["exit_code"]=code
-                if code!=0:raise RuntimeError("observer nonzero shutdown")
+                self._stage("PROCESS_EXIT_OBSERVED")
+                if code!=0:
+                    self._stage("PROCESS_EXIT_NONZERO")
+                    raise RuntimeError("observer nonzero shutdown")
+                self._stage("PROCESS_EXIT_ZERO")
                 self.receipt["status"]="CLOSED"
         except BaseException as exc:
             error=exc;self.failed=True
@@ -468,18 +525,32 @@ def native_phase_contracts(run):
                 receipt.update(commit="a"*40,run_id="12",run_attempt="1",api=26,
                     nonce="b"*32,dex_sha256="c"*64,status="ACTIVE",starts=1,
                     reconnects=0,reads=0,last_sequence=0,exit_code=0,
+                    request_count=0,first_request=None,last_request=None,last_attempt="NONE",
+                    last_write="NOT_ATTEMPTED",last_response="NOT_RECEIVED",shutdown_stage="READY_RECEIVED",shutdown_trace=["READY_RECEIVED"],
                     scope="CI_PERSISTENT_READONLY_UI_NOT_PRODUCT_OR_ROOT_CAUSE_PROOF")
                 return self
             def dump(self):
                 events.append("dump")
                 if mode=="dump":raise primary
                 receipt["reads"]+=1;receipt["last_sequence"]+=1
+                receipt["request_count"]=receipt["reads"]
+                receipt["last_attempt"]="ATTEMPTED"
+                request={"seq":receipt["reads"],"op":"DUMP"}
+                if receipt["first_request"] is None:receipt["first_request"]=request.copy()
+                receipt["last_request"]=request;receipt["last_write"]="OK";receipt["last_response"]="OK"
                 receipt["last_xml_sha256"]=hashlib.sha256(xml.encode()).hexdigest()
                 return xml
             def close(self,primary_failed=False):
                 events.append(("close",primary_failed))
                 if mode in ("close","both"):raise close_error
-                if mode!="not_closed":receipt["status"]="CLOSED"
+                if mode!="not_closed":
+                    n=receipt["reads"]+1
+                    receipt.update(request_count=n,
+                        last_request={"seq":n,"op":"STOP"},last_write="OK",last_response="BYE",
+                        shutdown_stage="PROCESS_EXIT_ZERO",
+                        shutdown_trace=["READY_RECEIVED","STOP_REQUESTED","BYE_RECEIVED_AFTER_DISCONNECT",
+                                        "STDIN_CLOSED","PROCESS_EXIT_OBSERVED","PROCESS_EXIT_ZERO"],
+                        status="CLOSED")
         observer=Model();observer.receipt=receipt
         def body(nodes):
             events.append("body")
@@ -594,6 +665,11 @@ def receipt_contracts(validate):
     good=dict(status="CLOSED",scope="CI_PERSISTENT_READONLY_UI_NOT_PRODUCT_OR_ROOT_CAUSE_PROOF",
         commit=binding[0],run_id="12",run_attempt="1",api=26,nonce=binding[4],
         dex_sha256=binding[5],starts=1,reads=2,reconnects=0,last_sequence=2,exit_code=0,
+        request_count=3,first_request={"seq":1,"op":"DUMP"},last_attempt="ATTEMPTED",
+        last_request={"seq":3,"op":"STOP"},last_write="OK",last_response="BYE",
+        shutdown_stage="PROCESS_EXIT_ZERO",
+        shutdown_trace=["READY_RECEIVED","STOP_REQUESTED","BYE_RECEIVED_AFTER_DISCONNECT","STDIN_CLOSED",
+                        "PROCESS_EXIT_OBSERVED","PROCESS_EXIT_ZERO"],
         last_xml_sha256=hashlib.sha256(xml).hexdigest())
     original=copy.deepcopy(good)
     assert validate(good,binding,xml,2) is True and good==original
@@ -710,7 +786,7 @@ for line in sys.stdin:
     if mode=="stale":s="0"
     if mode=="close-error" and op=="STOP":sys.exit(8)
     print("PTO1 "+n+" "+s+" "+state+" "+base64.b64encode(body.encode()).decode(),flush=True)
-    if op=="STOP":sys.exit(0)
+    if op=="STOP":sys.exit(8 if mode=="nonzero-after-bye" else 0)
 '''
     with tempfile.TemporaryDirectory(prefix="observer-pipes-") as tmp:
         def attach(mode):
@@ -743,13 +819,33 @@ for line in sys.stdin:
             except RuntimeError:pass
             else:raise AssertionError("failed observer reused")
             assert obs.seq==sequence and receipt["reads"]==0
+            assert receipt["request_count"]==1 and receipt["last_attempt"]=="ATTEMPTED" and receipt["last_request"]=={"seq":1,"op":"DUMP"}
+            assert receipt["last_write"]=="OK"
+            assert receipt["last_response"]==("PEER_ERROR" if mode=="error" else "NO_USABLE_RECEIPT")
             obs.close(primary_failed=True);assert receipt["status"]=="FAIL"
+            assert receipt["shutdown_stage"]=="FAILED_NO_STOP" and "STOP_REQUESTED" not in receipt["shutdown_trace"]
+        obs,receipt=attach("broken-write")
+        obs.process.stdin.close()
+        try:obs.dump()
+        except (RuntimeError,ValueError):pass
+        else:raise AssertionError("closed local stdin accepted")
+        assert receipt["last_attempt"]=="ATTEMPTED" and receipt["last_write"]=="FAILED" and receipt["last_response"]=="NOT_RECEIVED"
+        obs.close(primary_failed=True);assert receipt["status"]=="FAIL"
         obs,receipt=attach("close-error")
         obs.dump()
         try:obs.close()
         except RuntimeError:pass
         else:raise AssertionError("failed shutdown accepted")
         assert receipt["status"]=="FAIL"
+        obs,receipt=attach("nonzero-after-bye")
+        obs.dump()
+        try:obs.close()
+        except RuntimeError as exc:assert str(exc)=="observer nonzero shutdown"
+        else:raise AssertionError("BYE followed by nonzero exit accepted")
+        assert receipt["last_request"]=={"seq":2,"op":"STOP"}
+        assert receipt["last_write"]=="OK" and receipt["last_response"]=="BYE"
+        assert receipt["exit_code"]==8 and receipt["shutdown_stage"]=="PROCESS_EXIT_NONZERO"
+        assert receipt["shutdown_trace"][-3:]==["STDIN_CLOSED","PROCESS_EXIT_OBSERVED","PROCESS_EXIT_NONZERO"]
         obs,receipt=attach("primary")
         obs.failed=True
         sentinel=ValueError("original product assertion")

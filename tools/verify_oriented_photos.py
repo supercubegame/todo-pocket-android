@@ -13,6 +13,9 @@ LABELS = ('all_eight_exact_preview_and_full_pixels', 'all_eight_visual_crops_and
           'png_page_exact_and_pdf_marker_positions', 'schema3_cancel_stale_confirm_reopen_restore',
           'schema4_cancel_stale_confirm_reopen_restore_with_shortcut')
 
+# New-tree contract only. Historical parse_receipt remains unchanged.
+DERIVED_LABEL = 'derived_backup_export_controlled_restore_pixels_bytes_original_cancel_zero_write'
+
 def parse_receipt(out, api):
     lines = [s.removeprefix('INSTRUMENTATION_RESULT: stream=') for s in out.splitlines()]
     target = [s for s in lines if s.startswith(('ORIENTED_PHOTO', 'DEVICE_DATABASE_RESULT', 'INSTRUMENTATION_CODE:'))]
@@ -22,6 +25,19 @@ def parse_receipt(out, api):
     if api not in (26,34) or target != expected or re.search(r'DEVICE_DATABASE_FAILED|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|(?:Exception|AssertionError)(?::|\b at\b)',out):
         raise AssertionError('Oriented photo device phase not accepted: see device-oriented-photo.txt')
     return tuple(LABELS)
+
+
+def parse_current_receipt(out, api):
+    """Strict parser for a receipt emitted by the patched current tree."""
+    lines = [s.removeprefix('INSTRUMENTATION_RESULT: stream=') for s in out.splitlines()]
+    target = [s for s in lines if s.startswith(('ORIENTED_PHOTO', 'DEVICE_DATABASE_RESULT', 'INSTRUMENTATION_CODE:'))]
+    expected = [f'ORIENTED_PHOTO_SCOPE api={api} package=com.supercubegame.pockettodo.v12.preview hardware=ranchu synthetic=true']
+    expected += ['ORIENTED_PHOTO_NATIVE '+s+' PASS' for s in LABELS]
+    expected += ['ORIENTED_PHOTO_NATIVE '+DERIVED_LABEL+' PASS',
+                 'DEVICE_DATABASE_RESULT oriented_photo 2/2 PASS', 'INSTRUMENTATION_CODE: -1']
+    if api not in (26,34) or target != expected or re.search(r'DEVICE_DATABASE_FAILED|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|(?:Exception|AssertionError)(?::|\b at\b)',out):
+        raise AssertionError('Current oriented photo receipt missing or malformed derived backup marker')
+    return tuple(LABELS)+(DERIVED_LABEL,)
 
 # Keep the product class intact. These three doubles use the host JPEG/PNG codec,
 # not Android. ExifInterface is deliberately controllable independent of TIFF bytes.
@@ -76,13 +92,23 @@ def java_cases(source=ROOT, fixture=None):
 
 def receipt_selftest():
     for api in (26,34):
-        sample=[f'ORIENTED_PHOTO_SCOPE api={api} package=com.supercubegame.pockettodo.v12.preview hardware=ranchu synthetic=true',*['ORIENTED_PHOTO_NATIVE '+l+' PASS' for l in LABELS],'DEVICE_DATABASE_RESULT oriented_photo 2/2 PASS','INSTRUMENTATION_CODE: -1'];joined='\n'.join(sample)+'\n';assert parse_receipt(joined,api)==LABELS
-        bad=[joined.replace(s+'\n','',1) for s in sample]+[joined+s+'\n' for s in sample]+[joined.replace('2/2','1/2'),joined.replace('-1','0'),joined+'DEVICE_DATABASE_FAILED\n',joined+'java.lang.IllegalStateException: fixture\n',joined.replace('ranchu','physical'),joined.replace(str(api),'34' if api==26 else '26'),joined.replace(sample[1]+'\n'+sample[2],sample[2]+'\n'+sample[1])]
+        historical=[f'ORIENTED_PHOTO_SCOPE api={api} package=com.supercubegame.pockettodo.v12.preview hardware=ranchu synthetic=true',*['ORIENTED_PHOTO_NATIVE '+l+' PASS' for l in LABELS],'DEVICE_DATABASE_RESULT oriented_photo 2/2 PASS','INSTRUMENTATION_CODE: -1'];old='\n'.join(historical)+'\n';assert parse_receipt(old,api)==LABELS
+        # Historical parser remains stable, while current parser rejects a tree missing the new marker.
+        try: parse_current_receipt(old,api)
+        except AssertionError: pass
+        else: raise AssertionError('current parser accepted missing derived marker')
+        current=historical[:-2]+['ORIENTED_PHOTO_NATIVE '+DERIVED_LABEL+' PASS']+historical[-2:];joined='\n'.join(current)+'\n';assert parse_current_receipt(joined,api)==LABELS+(DERIVED_LABEL,)
+        bad=[joined.replace(s+'\n','',1) for s in current]
+        # Wrong page/phase, malformed body, and wrong pixel receipt controls.
+        bad += [joined.replace(DERIVED_LABEL,DERIVED_LABEL+'_wrong_page'),
+                joined.replace('pixels_bytes_original','pixels_bytes_wrong'),
+                joined.replace('ORIENTED_PHOTO_NATIVE '+DERIVED_LABEL+' PASS','ORIENTED_PHOTO_NATIVE '+DERIVED_LABEL+' FAIL'),
+                joined.replace('2/2','1/2'),joined.replace('-1','0'),joined+'DEVICE_DATABASE_FAILED\n',joined+'java.lang.IllegalStateException: fixture\n',joined.replace('ranchu','physical'),joined.replace(str(api),'34' if api==26 else '26'),joined.replace(current[1]+'\n'+current[2],current[2]+'\n'+current[1])]
         for v in bad:
-            try:parse_receipt(v,api)
+            try:parse_current_receipt(v,api)
             except AssertionError:continue
-            raise AssertionError('false photo device receipt accepted')
-        print('PHOTO_RECEIPTS api=%d refused=%d scope=HOST_ONLY'%(api,len(bad)))
+            raise AssertionError('false current photo device receipt accepted')
+        print('PHOTO_RECEIPTS api=%d refused=%d current_marker=%s scope=HOST_ONLY'%(api,len(bad),DERIVED_LABEL))
 
 def host_selftest():
     receipt_selftest();java_cases()

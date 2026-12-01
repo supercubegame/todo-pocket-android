@@ -402,6 +402,262 @@ def _note_crash_frames(raw,pid,start,end):
         if m and len(frames)<16:frames.append(m[1]+'('+m[2]+')')
     return {'status':'OWNED_FATAL_HEADER','exception_types':classes,'frames':frames}
 
+def _note_rename_frames(raw,pid,start,end):
+    # A PID by itself is not ownership. Require one contiguous AndroidRuntime fatal block,
+    # exact package/PID, one root exception plus optional Caused-by chain, and usable frames.
+    from decimal import Decimal
+    lo,hi=map(Decimal,(start,end));assert 0<=hi-lo<=70
+    pattern=re.compile(r'^\s*([0-9]{10}\.[0-9]+)\s+(\d+)\s+(\d+)\s+E\s+AndroidRuntime\s*:\s?(.*)$');owned=[]
+    for line in raw.decode('utf-8','strict').splitlines():
+        m=pattern.fullmatch(line)
+        if m and lo<=Decimal(m[1]) and Decimal(m[1])<=hi and m[2]==pid:owned.append((m[3],m[4]))
+    starts=[i for i,(_,s) in enumerate(owned) if s.startswith('FATAL EXCEPTION:')]
+    if len(starts)!=1:return {'status':'NO_UNIQUE_OWNED_FATAL'}
+    tid=owned[starts[0]][0];lines=[s.strip() for t,s in owned[starts[0]+1:] if t==tid]
+    if not lines or lines[0]!='Process: '+_NOTE_DIAG_PKG+', PID: '+pid:return {'status':'NO_UNIQUE_OWNED_FATAL'}
+    if [s for s in lines if s.startswith('Process: ')]!=['Process: '+_NOTE_DIAG_PKG+', PID: '+pid]:return {'status':'NO_UNIQUE_OWNED_FATAL'}
+    name=r'(?:java|android|androidx|com\.supercubegame\.pockettodo)(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+'
+    declaration=re.compile(r'('+name+r')(?::.*)?$');frame_re=re.compile(r'at ('+name+r')\(([A-Za-z_$][A-Za-z0-9_$]*\.java:[0-9]{1,6}|Native Method|Unknown Source)\)')
+    classes=[];frames=[];frames_for_class=[];current=None
+    for s in lines[1:]:
+        caused=s.startswith('Caused by: ');candidate=s[11:] if caused else s
+        m=declaration.fullmatch(candidate)
+        if m:
+            if (current is None and caused) or (current is not None and (not frames_for_class or not caused)):
+                return {'status':'NO_UNIQUE_OWNED_FATAL'}
+            current=m[1];classes.append(current);frames_for_class=[];continue
+        m=frame_re.fullmatch(s)
+        if m:
+            if current is None:return {'status':'NO_UNIQUE_OWNED_FATAL'}
+            frames_for_class.append(m[1]+'('+m[2]+')');frames.append(m[1]+'('+m[2]+')');continue
+        # Keep diagnostics metadata-only: any unparsed exception-looking line makes the
+        # block incomplete rather than allowing a private message to leak or deciding it.
+        if s.startswith(('Exception in thread','Suppressed:','Caused by:')):return {'status':'NO_UNIQUE_OWNED_FATAL'}
+    if current is None or not frames_for_class or not frames or len(classes)>4:
+        return {'status':'NO_UNIQUE_OWNED_FATAL'}
+    # Long legitimate Android stacks are common; cap retained metadata, not acceptance.
+    return {'status':'OWNED_FATAL_HEADER','exception_types':classes,'frames':frames[:16],
+            'frame_count':len(frames),'frames_truncated':len(frames)>16}
+
+
+def _note_database_identity(gate,prior,source,run_id,run_attempt):
+    # The diagnostic is opt-in only for the actual database matrix, not merely any CI run.
+    env=os.environ
+    owner='supercubegame/todo-pocket-android'
+    if not (env.get('GITHUB_ACTIONS')=='true' and env.get('GITHUB_REPOSITORY')==owner and
+            env.get('GITHUB_JOB')=='database' and env.get('GITHUB_EVENT_NAME') in ('push','workflow_dispatch') and
+            env.get('GITHUB_REF','').startswith('refs/heads/') and
+            env.get('GITHUB_WORKFLOW_REF')==owner+'/.github/workflows/android.yml@'+env.get('GITHUB_REF','') and
+            (env.get('GITHUB_SHA'),env.get('GITHUB_RUN_ID'),env.get('GITHUB_RUN_ATTEMPT'))==(source,run_id,run_attempt) and
+            re.fullmatch(r'[0-9a-f]{40}',source or '') and re.fullmatch(r'[1-9][0-9]{0,19}',run_id or '') and
+            re.fullmatch(r'[1-9][0-9]{0,3}',run_attempt or '') and type(gate.API) is int and gate.API==26 and
+            gate.PKG==_NOTE_DIAG_PKG and gate.SERIAL=='emulator-5554'):
+        return None
+    try:
+        checkout=subprocess.check_output(['git','rev-parse','HEAD'],cwd=Path(__file__).resolve().parents[1],text=True,timeout=5).strip()
+        observer=prior['full_native_observer'];receipt=observer['receipt'];phase=observer['phase']
+        expected=(source,run_id,run_attempt,26)
+        actual=(receipt['commit'],receipt['run_id'],receipt['run_attempt'],receipt['api'])
+        nonce,dex=receipt['nonce'],receipt['dex_sha256']
+        if (checkout!=source or actual!=expected or not re.fullmatch('[0-9a-f]{32}',nonce) or
+                not re.fullmatch('[0-9a-f]{64}',dex) or phase.get('binding')!=[*expected,nonce,dex] or
+                receipt.get('scope')!='CI_PERSISTENT_READONLY_UI_NOT_PRODUCT_OR_ROOT_CAUSE_PROOF' or
+                phase.get('scope')!='ORIGINAL_NATIVE_PHASE_OBSERVER_LIFECYCLE_NOT_PRODUCT_ACCEPTANCE' or
+                not (receipt.get('status')=='CLOSED' and receipt.get('last_response')=='BYE' and
+                     receipt.get('exit_code')==0 and phase.get('close_before_return') is True and phase.get('status')=='PASS')):return None
+    except Exception:return None
+    return {'commit':source,'run_id':run_id,'run_attempt':run_attempt,'api':26,
+            'native_receipt_scope':receipt.get('scope',''),'native_phase':'PASS'}
+
+
+def _note_rename_save_once(tap_save,ready,proof,adb,serial,api,pkg,job_identity,*,reader=None,clock=time.monotonic):
+    """Run the original same-title save once; observe only a returned-tap ready failure."""
+    d={'scope':'DISPOSABLE_API26_RENAME_CRASH_OBSERVATION_NOT_ACCEPTANCE',
+       'status':'NOT_OBSERVED','attribution':'NOT_ROOT_CAUSE'}
+    proof['same_title_noop_diagnostic']=d
+    if not (isinstance(job_identity,dict) and job_identity.get('api')==26 and
+            type(api) is int and api==26 and pkg==_NOTE_DIAG_PKG and serial=='emulator-5554'):
+        d['reason']='DATABASE_JOB_IDENTITY_NOT_VERIFIED'
+        tap_save();ready();return
+    d.update(job_identity)
+    read=reader or _delete_command(adb,serial)
+    binding=None;start=None
+    try:
+        binding=_note_diag_bind(read,api,serial,pkg,True,clock,d)
+        d.update(status='NOT_OBSERVED',pid=binding['pid'],uid=binding['uid'])
+        stamp=_note_clock(read,clock,binding['end'],d,'before')
+        rc,prior=read(_note_crash_args(binding['pid'],stamp),32768,min(2,binding['end']-clock()))
+        d['clock_rc']=rc
+        assert rc==0 and all(line.strip() in (b'',b'--------- beginning of crash') for line in prior.splitlines())
+        # The empty pre-buffer is not enough: confirm the same PID and run-as UID immediately
+        # before the one original tap. A changed/ambiguous process makes observation ineligible.
+        d.update(bind_stage='pre_tap_same_pid_uid',bind_rc=None)
+        rc,p=read(['shell','pidof',pkg],256,min(2,binding['end']-clock()));d['bind_rc']=rc
+        assert rc==0 and p.strip()==binding['pid'].encode()
+        rc,u=read(['shell','run-as',pkg,'id','-u'],256,min(2,binding['end']-clock()));d['uid_rc']=rc
+        assert rc==0 and u.strip()==str(binding['uid']).encode() and clock()<=binding['end']
+        start=stamp;d['clock_status']='ARMED_EMPTY_PRIOR'
+    except Exception as ex:
+        d.update(status='NOT_OBSERVED',reason='IDENTITY_TIME_OR_NEAR_BIND_NOT_VERIFIED',diagnostic_error=type(ex).__name__)
+    try:
+        # This is deliberately the original single tap. Do not inspect crash logs if the tap itself fails.
+        tap_save()
+    except Exception:
+        d.update(status='NOT_OBSERVED',reason='TAP_FAILED_NO_POST_TAP_OBSERVATION')
+        raise
+    try:
+        ready()
+    except Exception:
+        if binding is None or start is None:
+            d.update(status='NOT_OBSERVED',reason=d.get('reason','NO_CLEAN_CLOCK_WINDOW'))
+        else:
+            try:
+                deadline=clock()+12
+                assert clock()-binding['armed_at']<=70
+                stop=_note_clock(read,clock,deadline,d,'after')
+                assert 0<=int(stop[:10])-int(start[:10])<=70
+                rc,raw=read(_note_crash_args(binding['pid'],start),32768,min(5,deadline-clock()))
+                assert rc==0
+                frame=_note_rename_frames(raw,binding['pid'],start,stop)
+                if frame.get('status')=='OWNED_FATAL_HEADER' and frame.get('exception_types') and frame.get('frames'):
+                    d.update(status='OBSERVED',crash=frame)
+                else:
+                    d.update(status='NOT_OBSERVED',reason=frame.get('status','NO_UNIQUE_OWNED_EXCEPTION'))
+            except Exception as diagnostic:
+                d.update(status='NOT_OBSERVED',reason='CRASH_BUFFER_NOT_OBSERVED',diagnostic_error=type(diagnostic).__name__)
+        raise
+    else:
+        d.update(status='NOT_OBSERVED',reason='ACTION_RETURNED')
+
+
+def _note_rename_diagnostic_selftest():
+    p=_NOTE_DIAG_PKG;pid='5371';t='1795650000.000000000';t2='1795650002.000000000'
+    boot=b'Uid:\t10077\t10077\t10077\t10077\n'
+    fatal=b'\n'.join((b'1795650001.350  5371  5371 E AndroidRuntime: '+line) for line in [
+        b'FATAL EXCEPTION: main',b'Process: '+p.encode()+b', PID: 5371',
+        b'java.lang.IllegalStateException: synthetic only',
+        b'    at com.supercubegame.pockettodo.Example.finish(Example.java:91)'])
+    def reader_factory(mode):
+        calls=[];dates=0;pids=0;logs=0
+        def read(args,cap,seconds):
+            nonlocal dates,pids,logs
+            calls.append(args);assert 0<seconds<=6
+            word=' '.join(args)
+            if word=='shell getprop ro.kernel.qemu':return 0,b'1'
+            if word=='shell pidof '+p:
+                pids+=1
+                if pids==1:return 0,pid.encode()
+                return (0,(b'9999' if mode=='changed_pid' else pid.encode()))
+            if word=='shell run-as '+p+' id -u':return 0,b'10077'
+            if args[-1]=='/proc/5371/cmdline':return 0,p.encode()+b'\0'
+            if args[-1]=='/proc/5371/status':return 0,boot
+            if word=='shell date +%s':
+                dates+=1
+                if mode=='clock_denied':return 17,b''
+                return 0,(t if dates==1 else t2)[:10].encode()+b'\n'
+            if args[0]=='logcat':
+                logs+=1;assert args==_note_crash_args(pid,t)
+                return 0,b'--------- beginning of crash\n' if logs==1 else (
+                    b'' if mode=='empty' else fatal if mode=='good' else
+                    (fatal.replace(p.encode(),b'other.sample') if mode=='old_identity' else
+                     fatal.split(b'\n',3)[0]+b'\n'+fatal.split(b'\n',3)[1] if mode=='nostack' else
+                     fatal+b'\n'+b'1795650001.350  5371  5371 E AndroidRuntime: Caused by: java.lang.IllegalArgumentException: hidden' +
+                     b'\n1795650001.350  5371  5371 E AndroidRuntime:     at com.supercubegame.pockettodo.Example.parse(Example.java:42)' if mode=='caused' else fatal+b'\n'+fatal))
+            raise AssertionError('unexpected diagnostic read '+word)
+        return read,calls
+    sentinel=RuntimeError('original ready failure')
+    # Trimmed from the real #805 last XML: the Android stop dialog has no app status node.
+    failure_xml=ET.fromstring('<hierarchy><node package="android" resource-id="android:id/alertTitle" text="口袋待办·预览 has stopped"/><node package="android" text="Open app again"/></hierarchy>')
+    failure_nodes=list(failure_xml.iter('node'))
+    assert any(n.get('package')=='android' and n.get('text')=='口袋待办·预览 has stopped' for n in failure_nodes)
+    assert any(n.get('package')=='android' and n.get('text')=='Open app again' for n in failure_nodes)
+    assert not any(n.get('content-desc')=='v12-status' and n.get('text')=='已保存到本机' for n in failure_nodes)
+    for mode,expected in [('good','OBSERVED'),('caused','OBSERVED'),('empty','NOT_OBSERVED'),('duplicate','NOT_OBSERVED'),
+                          ('nostack','NOT_OBSERVED'),('old_identity','NOT_OBSERVED'),
+                          ('changed_pid','NOT_OBSERVED'),('clock_denied','NOT_OBSERVED')]:
+        reader,calls=reader_factory(mode);proof={};events=[]
+        def tap_save():events.append('tap')
+        def ready():events.append('ready');raise sentinel
+        try:_note_rename_save_once(tap_save,ready,proof,'adb','emulator-5554',26,p,{'api':26,'commit':'a'*40,'run_id':'12','run_attempt':'1'},reader=reader,clock=lambda:0.)
+        except RuntimeError as ex:assert ex is sentinel
+        else:raise AssertionError('rename original failure swallowed')
+        assert events==['tap','ready'] and proof['same_title_noop_diagnostic']['status']==expected
+        assert 'synthetic only' not in repr(proof) and 'hidden' not in repr(proof)
+        if mode=='good':assert proof['same_title_noop_diagnostic']['crash']['exception_types']==['java.lang.IllegalStateException']
+        if mode=='caused':assert proof['same_title_noop_diagnostic']['crash']['exception_types']==['java.lang.IllegalStateException','java.lang.IllegalArgumentException']
+    reader,calls=reader_factory('good');proof={};events=[]
+    _note_rename_save_once(lambda:events.append('tap'),lambda:events.append('ready'),proof,
+                           'adb','emulator-5554',34,p,{'api':34},reader=reader,clock=lambda:0.)
+    assert events==['tap','ready'] and calls==[] and proof['same_title_noop_diagnostic']['reason']=='DATABASE_JOB_IDENTITY_NOT_VERIFIED'
+    reader,calls=reader_factory('good');proof={};events=[]
+    _note_rename_save_once(lambda:events.append('tap'),lambda:events.append('ready'),proof,
+                           'adb','emulator-5554',26,p,None,reader=reader,clock=lambda:0.)
+    assert events==['tap','ready'] and calls==[]
+    # A failed tap is not a returned tap: only the pre-buffer query may exist; no post-tap log read.
+    reader,calls=reader_factory('good');proof={};tap_error=RuntimeError('tap transport failure')
+    try:_note_rename_save_once(lambda:(_ for _ in ()).throw(tap_error),lambda:None,proof,
+                               'adb','emulator-5554',26,p,{'api':26},reader=reader,clock=lambda:0.)
+    except RuntimeError as ex:assert ex is tap_error
+    else:raise AssertionError('tap failure swallowed')
+    assert proof['same_title_noop_diagnostic']['reason']=='TAP_FAILED_NO_POST_TAP_OBSERVATION'
+    assert sum(a[0]=='logcat' for a in calls)==1
+    # Identity negatives: wrong job/repo/run/attempt/receipt/event never arm a reader.
+    import tempfile
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    src='a'*40;run='12';att='1';env=dict(GITHUB_ACTIONS='true',GITHUB_REPOSITORY='supercubegame/todo-pocket-android',GITHUB_JOB='database',GITHUB_EVENT_NAME='push',GITHUB_REF='refs/heads/main',GITHUB_WORKFLOW_REF='supercubegame/todo-pocket-android/.github/workflows/android.yml@refs/heads/main')
+    base_prior={'full_native_observer':{'receipt':{'commit':src,'run_id':run,'run_attempt':att,'api':26,'status':'CLOSED','scope':'CI_PERSISTENT_READONLY_UI_NOT_PRODUCT_OR_ROOT_CAUSE_PROOF','nonce':'a'*32,'dex_sha256':'b'*64,'last_response':'BYE','exit_code':0},'phase':{'status':'PASS','binding':[src,run,att,26,'a'*32,'b'*64],'close_before_return':True,'scope':'ORIGINAL_NATIVE_PHASE_OBSERVER_LIFECYCLE_NOT_PRODUCT_ACCEPTANCE'}}}
+    gate=SimpleNamespace(API=26,PKG=p,SERIAL='emulator-5554')
+    with patch.dict(os.environ,dict(env,GITHUB_SHA=src,GITHUB_RUN_ID=run,GITHUB_RUN_ATTEMPT=att),clear=False), patch('subprocess.check_output',return_value=src+'\n'):
+        assert _note_database_identity(gate,base_prior,src,run,att)['api']==26
+        for key,value in [('GITHUB_JOB','export_probe'),('GITHUB_REPOSITORY','other/repo'),('GITHUB_RUN_ID','99'),('GITHUB_RUN_ATTEMPT','2'),('GITHUB_EVENT_NAME','pull_request'),('GITHUB_REF','refs/heads/wrong')]:
+            bad=dict(env,GITHUB_SHA=src,GITHUB_RUN_ID=run,GITHUB_RUN_ATTEMPT=att);bad[key]=value
+            with patch.dict(os.environ,bad,clear=False):assert _note_database_identity(gate,base_prior,src,run,att) is None
+        bad_prior={'full_native_observer':{'receipt':dict(base_prior['full_native_observer']['receipt'],run_id='99'),'phase':{'status':'PASS'}}}
+        assert _note_database_identity(gate,bad_prior,src,run,att) is None
+        for bad_prior in (
+                {'full_native_observer':{'receipt':dict(base_prior['full_native_observer']['receipt'],status='ACTIVE'),'phase':{'status':'PASS'}}},
+                {'full_native_observer':{'receipt':dict(base_prior['full_native_observer']['receipt']),'phase':{'status':'FAIL'}}},
+                {'full_native_observer':{'receipt':dict(base_prior['full_native_observer']['receipt'],api=34),'phase':{'status':'PASS'}}}):
+            assert _note_database_identity(gate,bad_prior,src,run,att) is None
+        import copy
+        swapped=copy.deepcopy(base_prior);swapped['full_native_observer']['phase']['binding'][1]='99'
+        assert _note_database_identity(gate,swapped,src,run,att) is None
+        badnonce=copy.deepcopy(base_prior);badnonce['full_native_observer']['receipt']['nonce']='c'*32
+        assert _note_database_identity(gate,badnonce,src,run,att) is None
+    # Same fake source still looked green for short stacks. Exercise realistic lengths with the same parser.
+    lead=b'1795650001.350  5371  5371 E AndroidRuntime: '
+    long=fatal+b''.join(b'\n'+lead+('    at android.view.View.f%d(View.java:91)'%i).encode() for i in range(24))
+    got=_note_rename_frames(long,pid,t,t2);assert got['frame_count']==25 and got['frames_truncated'] is True and len(got['frames'])==16
+    old=_note_crash_frames(long,pid,t,t2);assert old['status']=='OWNED_FATAL_HEADER' and len(old['frames'])==16
+    bad=fatal.replace(b'java.lang.IllegalStateException: synthetic only',b'Caused by: java.lang.IllegalStateException: synthetic only');assert bad!=fatal and _note_rename_frames(bad,pid,t,t2)=={'status':'NO_UNIQUE_OWNED_FATAL'}
+    print('RENAME_DIAGNOSTIC_HOST tap_failure_no_post_read; current Git and observer phase/PID/UID binding; long stack bounded; old deletion unchanged; HOST ONLY',flush=True)
+
+
+def _note_rename_wiring_selftest():
+    import ast
+    def wiring(text):
+        native=next(n for n in ast.parse(text).body if isinstance(n,ast.FunctionDef) and n.name=='native')
+        rename=next(n for n in native.body if isinstance(n,ast.FunctionDef) and n.name=='rename_ui')
+        statements=[ast.unparse(n) for n in rename.body]
+        bound=[n for n in ast.walk(rename) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='_note_rename_save_once'];assert len(bound)==1
+        call=bound[0];assert [ast.unparse(v) for v in call.args]==["lambda: tap('保存标题')",'ready','proof','adb','gate.SERIAL','gate.API','gate.PKG','diagnostic_identity']
+        at=statements.index(ast.unparse(call));assert statements[at-2:at]==["passed('blank_blocked_readonly')",'form(original)'] and statements[at+1:at+4]==['stop()','assert state() == baseline',"passed('same_title_noop')"]
+        assert "result['rename_ui'] = proof" in statements
+        outer=next(n for n in native.body if isinstance(n,ast.Try) and any(isinstance(i,ast.For) for i in n.finalbody));actual=[ast.unparse(v) for v in outer.body]
+        assert actual.index('diagnostic_identity = _note_database_identity(gate, prior, source, run_id, run_attempt)')<actual.index('rename_ui()')<actual.index('order_ui()')
+        cleanup=ast.unparse(ast.Module(body=outer.finalbody,type_ignores=[]));assert "'batch-result.json'" in cleanup and "('native-result.json', 'codec-result.json')" in cleanup and "parent['batch_ui'] = result" in cleanup
+    text=Path(__file__).read_text();wiring(text)
+    for before,after in [('lambda:tap("保存标题")','lambda:tap("重开")'),('gate.PKG,\n                                               diagnostic_identity)','gate.PKG,\n                                               None)'),('parent["batch_ui"] = result','parent["batch_ui"] = {}')]:
+        # Mutate only the native handler, not the self-test's own literals.
+        prefix,native=text.split('def native(adb, gate):',1);assert native.count(before)==1
+        mutated=prefix+'def native(adb, gate):'+native.replace(before,after,1);assert mutated!=text
+        try:wiring(mutated)
+        except (ValueError,AssertionError):pass
+        else:raise AssertionError('inactive rename-wiring guard')
+    print('RENAME_DIAGNOSTIC_WIRING_HOST original call, original readback and same final JSON checker; rejected=3 HOST_ONLY',flush=True)
+
+
 def _note_db_state(read,clock,end,pkg,initial,note,sibling,owner,stages=None):
     # Two byte-identical DB/WAL reads bracketed by positive observations of no live package PID.
     # Offline query only, no SQLite opens on the device. Do not infer physical media integrity.
@@ -1387,6 +1643,8 @@ def selftest():
     editor_order_selftest()
     order_ui_selftest()
     deletion_ui_selftest()
+    _note_rename_diagnostic_selftest()
+    _note_rename_wiring_selftest()
     rename_selftest()
     summary_selftest()
     assert len(LABELS) == 34 and all("picker_cancel_preserves_state_"+kind in LABELS
@@ -1581,6 +1839,7 @@ def native(adb, gate):
     from verify_process_control import stop_verified
     from verify_schema3 import cancel_share_picker
     source, run_id = os.environ["GITHUB_SHA"], os.environ["GITHUB_RUN_ID"]
+    run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
     out = Path("native-ui"); prefix = [str(adb), "-s", gate.SERIAL]; serial = 0
     result = {"status": "FAIL", "scope": SCOPE, "commit": source, "run_id": run_id,
               "api": gate.API, "labels": [], "checks": 0, "outputs": {}, "release_ready": False}
@@ -1771,7 +2030,8 @@ def native(adb, gate):
         assert find(**{"content-desc": "note-rename-title"}).get("text") == ""
         tap("保存标题"); find(text="笔记标题不能为空"); find(text="笔记改名"); tap("取消")
         stop(); assert state() == baseline; passed("blank_blocked_readonly")
-        form(original); tap("保存标题"); ready()
+        form(original); _note_rename_save_once(lambda:tap("保存标题"),ready,proof,adb,gate.SERIAL,gate.API,gate.PKG,
+                                               diagnostic_identity)
         stop(); assert state() == baseline; passed("same_title_noop")
         changed_title = original+"_renamed"
         form(original); shell("input", "text", "_renamed"); tap("保存标题"); ready()
@@ -2008,6 +2268,7 @@ def native(adb, gate):
         assert os.environ.get("GITHUB_ACTIONS") == "true" and shell("getprop", "ro.kernel.qemu").strip() == "1"
         prior = json.loads((out/"native-result.json").read_text())
         assert prior["status"] == "PASS" and prior["paged_ui"]["status"] == "PASS"
+        diagnostic_identity = _note_database_identity(gate, prior, source, run_id, run_attempt)
         apks = list(Path("build/outputs/apk/debug").glob("*.apk")); assert len(apks) == 1
         product = apks[0].read_bytes(); result["apk_sha256"] = hashlib.sha256(product).hexdigest()
         installed = shell("pm", "path", gate.PKG).strip()

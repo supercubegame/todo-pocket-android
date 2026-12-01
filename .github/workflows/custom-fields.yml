@@ -293,6 +293,7 @@ jobs:
             View selected=one("field-note-"+added);
             selected.performClick();selected.performClick();drain();
             need(NoteEditorScreen.calls==1&&NoteEditorScreen.note.equals(added)&&NoteEditorScreen.owner==1,"notes_open_exact_id");
+            need(field.equals(NoteEditorScreen.field),"notes_open_exact_field");
             need(h.db.writes==before,"notes_open_readonly");
             selected.performClick();drain();need(NoteEditorScreen.calls==1,"notes_open_detached");
             NoteEditorScreen.back.run();drain();
@@ -347,8 +348,8 @@ jobs:
           }
           class ActivityModel{static String title(String s){if(s==null||s.trim().isEmpty())throw new IllegalArgumentException();return s.trim();}}
           class NoteEditorScreen{
-           static int calls;static long owner;static String note;static Runnable back;static boolean fail;TodayScreen host;
-           NoteEditorScreen(TodayScreen h,long a,String t,Runnable r){host=h;owner=a;back=r;}
+           static int calls;static long owner;static String note,field;static Runnable back;static boolean fail;TodayScreen host;
+           NoteEditorScreen(TodayScreen h,long a,String t,String fieldId,Runnable r){host=h;owner=a;field=fieldId;back=r;}
            void load(String id){calls++;note=id;host.work(()->{if(fail)throw new IllegalStateException();return true;},ignored->host.content(),null);}
           }
           class Cursor implements AutoCloseable{
@@ -404,10 +405,10 @@ jobs:
               assert good.returncode==0,(good.stdout,good.stderr)
               lines=good.stdout.splitlines()
               checks=[x for x in lines if x.startswith("FIELD_UI_CHECK ")]
-              assert len(checks)==306 and [int(x.split()[1]) for x in checks]==list(range(1,307)),checks
+              assert len(checks)==307 and [int(x.split()[1]) for x in checks]==list(range(1,308)),checks
               assert lines.count("FIELD_UI_RENDER_WITNESS")==1 and lines.count("FIELD_UI_CREATE_WITNESS")==1
               assert lines.count("FIELD_TYPED_UI_PASS all8 invalid6 clear8 choice3")==1
-              assert lines[-1]=="FIELD_UI_HOST_PASS checks=306",lines
+              assert lines[-1]=="FIELD_UI_HOST_PASS checks=307",lines
               print(good.stdout,end="")
               killed=[]
               for old,new,count,label in (
@@ -421,6 +422,7 @@ jobs:
                   ('if(!p.alive){plan.close();throw new IllegalStateException("笔记页面已关闭");}','if(false){plan.close();throw new IllegalStateException("笔记页面已关闭");}',1,"notes_queued_detach"),
                   ("plan.close();p.plan=null;loadNotes(p,field);","p.plan=null;loadNotes(p,field);",1,"notes_cancel_readonly"),
                   (".load(note.id);",".load(note.title);",1,"notes_open_exact_id"),
+                  ("note.title,f.id,returnToNotes)","note.title,note.id,returnToNotes)",1,"notes_open_exact_field"),
               ):
                   assert code.count(old)==count and old!=new,(old,code.count(old))
                   candidate=code.replace(old,new)

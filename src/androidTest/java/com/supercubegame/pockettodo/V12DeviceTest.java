@@ -700,26 +700,45 @@ public final class V12DeviceTest extends Instrumentation {
             }
         }out.flush();return bytes.toByteArray();
     }
+    /** Independent read-only oracle for the deliberately colliding sibling ledger.
+     * It includes identity, owner, date, kind, cents, memo, batch payload, revision,
+     * and tombstone so equal amounts cannot mask a moved or rewritten sibling batch.
+     */
+    private byte[] sameAmountSiblingSnapshot(String database)throws Exception{
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();DataOutputStream out=new DataOutputStream(bytes);
+        try(SQLiteDatabase db=SQLiteDatabase.openDatabase(getTargetContext().getDatabasePath(database).getPath(),null,SQLiteDatabase.OPEN_READONLY);
+            android.database.Cursor c=db.rawQuery("SELECT l.id,l.activity_id,l.day,l.kind,l.cents,l.memo,l.batch_id,b.payload,b.revision,b.undone FROM ledger l JOIN batches b ON b.id=l.batch_id WHERE l.activity_id=72 ORDER BY l.id",null)){
+            out.writeInt(c.getCount());
+            while(c.moveToNext()){str(out,c.getString(0));out.writeLong(c.getLong(1));str(out,c.getString(2));str(out,c.getString(3));out.writeLong(c.getLong(4));str(out,c.getString(5));str(out,c.getString(6));bytes(out,c.getBlob(7));out.writeLong(c.getLong(8));out.writeLong(c.getLong(9));}
+        }out.flush();return bytes.toByteArray();
+    }
+    private byte[] batchImmutableSnapshot(String database,String key)throws Exception{
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();DataOutputStream out=new DataOutputStream(bytes);
+        try(SQLiteDatabase db=SQLiteDatabase.openDatabase(getTargetContext().getDatabasePath(database).getPath(),null,SQLiteDatabase.OPEN_READONLY);
+            android.database.Cursor c=db.rawQuery("SELECT id,payload,revision FROM batches WHERE id=?",new String[]{key})){
+            moneyNeed(c.moveToFirst()&&!c.moveToNext(),"target batch exists exactly once");c.moveToFirst();str(out,c.getString(0));bytes(out,c.getBlob(1));out.writeLong(c.getLong(2));
+        }out.flush();return bytes.toByteArray();
+    }
     private void calendarBatchPhase()throws Exception{
         Context c=getTargetContext();moneyNeed("com.supercubegame.pockettodo.v12.preview".equals(c.getPackageName())&&"ranchu".equals(android.os.Build.HARDWARE)&&android.os.Build.VERSION.SDK_INT==Integer.parseInt(args.getString("expectedApi")),"CI preview only");
         ciCalendarBoundary("enter_backend_controls");moneyControls();ciCalendarBoundary("prepare_workbench");String n="schema4-ui.db";moneyNeed(!c.getDatabasePath(n).exists(),"isolated native UI database must be new");
-        try(AppDatabase s=AppDatabase.openSchema4(c,n)){s.addCategory(7,"分类");s.addApplication(9,"应用","");s.addActivity(71,7,9,"同名账本");s.addActivity(72,7,9,"同名账本");s.setShortcut(7,9,true);s.addTodo("keep-ui","非空本机待办");s.recordBatch("unrelated",List.of(row("other-row",72,"2028-03-01",999)));}
-        ciCalendarBoundary("snapshot_nonempty_fixture");byte[] base=appendCells(n,true),other=moneySide(n,71);long rev=moneyScalar(n,"SELECT value FROM revision WHERE id=1");long end=android.os.SystemClock.uptimeMillis()+55000;MainActivity a=null;
+        try(AppDatabase s=AppDatabase.openSchema4(c,n)){s.addCategory(7,"分类");s.addApplication(9,"应用","");s.addActivity(71,7,9,"同名账本");s.addActivity(72,7,9,"同名账本");s.setShortcut(7,9,true);s.addTodo("keep-ui","非空本机待办");s.recordBatch("unrelated",List.of(row("other-row",72,"2028-03-01",999)));s.recordActivityBatch(72,"sibling-same-amount",List.of(row("sibling-same-amount",72,"2028-03-01",1300)));}
+        ciCalendarBoundary("snapshot_nonempty_fixture");byte[] base=appendCells(n,true),other=moneySide(n,71),siblingBefore=sameAmountSiblingSnapshot(n);long rev=moneyScalar(n,"SELECT value FROM revision WHERE id=1");long end=android.os.SystemClock.uptimeMillis()+55000;MainActivity a=null;
         try{
             ciCalendarBoundary("launch_workbench");MainActivity.isolatedShortcutTest=true;a=(MainActivity)startActivitySync(new android.content.Intent(c,MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));final MainActivity activity=a;final TodayScreen host=a.shortcutTestScreen();moneyNeed(host!=null,"real schema4 test workbench");
             boolean ready=false;long until=Math.min(end,android.os.SystemClock.uptimeMillis()+7000);while(!ready&&android.os.SystemClock.uptimeMillis()<until){boolean[] seen={false};runOnMainSync(()->{List<android.widget.Button> b=new ArrayList<>();appendButtons(activity.getWindow().getDecorView(),"备份 / 恢复",b);seen[0]=b.size()==1;});ready=seen[0];if(!ready)android.os.SystemClock.sleep(25);}moneyNeed(ready,"workbench ready");
             ciCalendarBoundary("open_calendar");final CalendarScreen cal=new CalendarScreen(host,71,"同名账本",()->{});runOnMainSync(cal::load);appendClick(a,"批量记账",end);
-            ciCalendarBoundary("first_preview");moneyLine(cal,"2028-02-29","支出","5",true,end);moneyAct(cal,"核对批次",null,end);moneyNeed(Arrays.equals(base,appendCells(n,true)),"review is read-only");moneyAct(cal,"取消",null,end);moneyNeed(Arrays.equals(base,appendCells(n,true)),"cancel is read-only");moneyPass("preview_and_cancel_preserve_all_business_cells");
+            ciCalendarBoundary("first_preview");moneyLine(cal,"2028-02-29","支出","5",true,end);moneyAct(cal,"核对批次",null,end);moneyNeed(Arrays.equals(base,appendCells(n,true))&&Arrays.equals(siblingBefore,sameAmountSiblingSnapshot(n)),"review is read-only including same-amount sibling");moneyAct(cal,"取消",null,end);moneyNeed(Arrays.equals(base,appendCells(n,true))&&Arrays.equals(siblingBefore,sameAmountSiblingSnapshot(n)),"cancel is read-only including same-amount sibling");moneyPass("preview_and_cancel_preserve_all_business_cells");
             ciCalendarBoundary("six_row_batch");appendClick(a,"批量记账",end);String[] days={"2028-02-28","2028-02-29","2028-03-01","2028-03-01","2028-03-01","2028-03-01"},kinds={"支出","支出","支出","退款","收入","预计"},types={"EXPENSE","EXPENSE","EXPENSE","REFUND","INCOME","PLANNED"},yuan={"0","1.25","13","1","2.50","9"};long[] cents={0,125,1300,100,250,900};
             for(int i=0;i<6;i++)moneyLine(cal,days[i],kinds[i],yuan[i],i==0,end);moneyAct(cal,"核对批次",null,end);moneyNeed(Arrays.equals(base,appendCells(n,true)),"not saved by review");moneyAct(cal,"确认记账",null,end);
             appendClick(a,"撤销最近批次",end);String key;Set<String> ids=new HashSet<>();try(SQLiteDatabase s=SQLiteDatabase.openDatabase(c.getDatabasePath(n).getPath(),null,SQLiteDatabase.OPEN_READONLY);android.database.Cursor rows=s.rawQuery("SELECT id,day,kind,cents,position,batch_id FROM ledger WHERE activity_id=71 ORDER BY position",null)){
                 String current=null;for(int i=0;i<6;i++){moneyNeed(rows.moveToNext()&&ids.add(rows.getString(0))&&days[i].equals(rows.getString(1))&&types[i].equals(rows.getString(2))&&cents[i]==rows.getLong(3)&&i==rows.getLong(4),"exact row "+i);if(i==0)current=rows.getString(5);moneyNeed(current!=null&&current.equals(rows.getString(5)),"all rows one batch");}moneyNeed(!rows.moveToNext()&&scalar(s,"SELECT value FROM revision")==rev+1&&scalar(s,"SELECT COUNT(*) FROM ledger WHERE activity_id=71 AND day='2028-03-02'")==0,"one revision and absent day");key=current;
                 moneyNeed(scalar(s,"SELECT SUM(cents) FROM ledger WHERE activity_id=71 AND kind='EXPENSE'")==1425&&scalar(s,"SELECT count(DISTINCT day) FROM ledger WHERE activity_id=71 AND kind<>'PLANNED'")==3,"independent expense and actual days");
-            }moneyNeed(Arrays.equals(other,moneySide(n,71)),"unrelated business tables unchanged");moneyPass("six_ordered_rows_one_key_zero_missing_leap_four_kinds");
-            ciCalendarBoundary("start_undo");byte[] committed=appendCells(n,true);moneyAct(cal,"取消",null,end);moneyNeed(Arrays.equals(committed,appendCells(n,true)),"cancel undo is read-only");appendClick(a,"撤销最近批次",end);moneyAct(cal,"确认撤销",null,end);
+            }byte[] targetBatchCommitted=batchImmutableSnapshot(n,key);moneyNeed(Arrays.equals(siblingBefore,sameAmountSiblingSnapshot(n)),"same-amount sibling and batch remain exact after target confirmation");moneyNeed(Arrays.equals(other,moneySide(n,71)),"unrelated business tables unchanged");moneyPass("six_ordered_rows_one_key_zero_missing_leap_four_kinds");
+            ciCalendarBoundary("start_undo");byte[] committed=appendCells(n,true);moneyAct(cal,"取消",null,end);moneyNeed(Arrays.equals(committed,appendCells(n,true))&&Arrays.equals(targetBatchCommitted,batchImmutableSnapshot(n,key))&&Arrays.equals(siblingBefore,sameAmountSiblingSnapshot(n)),"cancel undo is read-only for both same-amount batches");appendClick(a,"撤销最近批次",end);moneyAct(cal,"确认撤销",null,end);
             until=Math.min(end,android.os.SystemClock.uptimeMillis()+8000);while(moneyScalar(n,"SELECT value FROM revision")!=rev+2&&android.os.SystemClock.uptimeMillis()<until)android.os.SystemClock.sleep(25);
-            moneyNeed(moneyScalar(n,"SELECT value FROM revision")==rev+2&&moneyScalar(n,"SELECT count(*) FROM ledger WHERE activity_id=71")==0&&moneyScalar(n,"SELECT cents FROM ledger WHERE id='other-row' AND activity_id=72")==999&&moneyScalar(n,"SELECT undone FROM batches WHERE id=?",key)==1&&Arrays.equals(other,moneySide(n,71)),"undo only exact batch with tombstone");
-            runOnMainSync(activity::finish);waitForIdleSync();moneyNeed(host.awaitShortcutClose()&&moneyScalar(n,"SELECT undone FROM batches WHERE id=?",key)==1&&moneyScalar(n,"SELECT count(*) FROM ledger")==1,"independent database reopen after finish");moneyPass("undo_cancel_then_exact_batch_only_and_reopen");
+            moneyNeed(moneyScalar(n,"SELECT value FROM revision")==rev+2&&moneyScalar(n,"SELECT count(*) FROM ledger WHERE activity_id=71")==0&&moneyScalar(n,"SELECT cents FROM ledger WHERE id='other-row' AND activity_id=72")==999&&moneyScalar(n,"SELECT cents FROM ledger WHERE id='sibling-same-amount' AND activity_id=72")==1300&&moneyScalar(n,"SELECT undone FROM batches WHERE id=?",key)==1&&Arrays.equals(other,moneySide(n,71))&&Arrays.equals(targetBatchCommitted,batchImmutableSnapshot(n,key))&&Arrays.equals(siblingBefore,sameAmountSiblingSnapshot(n)),"undo only exact target batch; same-amount sibling untouched");
+            runOnMainSync(activity::finish);waitForIdleSync();moneyNeed(host.awaitShortcutClose()&&moneyScalar(n,"SELECT undone FROM batches WHERE id=?",key)==1&&moneyScalar(n,"SELECT count(*) FROM ledger")==2&&moneyScalar(n,"SELECT cents FROM ledger WHERE id='sibling-same-amount' AND activity_id=72")==1300&&Arrays.equals(targetBatchCommitted,batchImmutableSnapshot(n,key))&&Arrays.equals(siblingBefore,sameAmountSiblingSnapshot(n)),"independent database reopen preserves sibling batch");moneyPass("undo_cancel_then_exact_batch_only_and_reopen");moneyPass("same_amount_sibling_and_batch_survive_undo_and_reopen");
         }finally{if(a!=null&&!a.isFinishing()&&!a.isDestroyed()){MainActivity closing=a;runOnMainSync(closing::finish);}MainActivity.isolatedShortcutTest=false;}
     }
     private static void searchNeed(boolean pass,String label){if(!pass)throw new AssertionError("activity search: "+label);}
@@ -749,7 +768,7 @@ public final class V12DeviceTest extends Instrumentation {
     private void searchQuery(MainActivity a,String query,int page,List<Long> ids,long end)throws Exception{searchWidget(a,"activity-search-query",query,false,end);searchWidget(a,"activity-search-submit",null,true,end);searchResults(a,page,ids,end);}
     /** Reserve one disposable, fixed app-private search fixture name. Do not open or remove old files. */
     static void reserveSearchDatabase(Path file,String name)throws java.io.IOException{
-        if(!(MainActivity.ACTIVITY_SEARCH_TEST_DB.equals(name)||"search-roundtrip-ci.db".equals(name))||file==null||
+        if(!(MainActivity.ACTIVITY_SEARCH_TEST_DB.equals(name)||"search-roundtrip-ci.db".equals(name)||"schema3-activity-search-ci.db".equals(name)||"schema3-search-roundtrip-ci.db".equals(name))||file==null||
                 !file.isAbsolute()||!file.equals(file.normalize())||!name.equals(file.getFileName().toString()))throw new java.io.IOException("Unexpected search fixture path");
         Path dir=file.getParent();Files.createDirectories(dir);
         if(!Files.isDirectory(dir,java.nio.file.LinkOption.NOFOLLOW_LINKS))throw new java.io.IOException("Search fixture directory unavailable");
@@ -805,6 +824,44 @@ public final class V12DeviceTest extends Instrumentation {
         try(AppDatabase reopened=AppDatabase.openSchema4(c,n)){searchNeed(Arrays.equals(wire,reopened.exportState())&&Arrays.equals(before,appendCells(n,true)),"reopened raw rows and wire unchanged");reopened.exportBackup(zip,m);}
         try(AppDatabase restored=AppDatabase.openSchema4(c,dest)){restored.restoreBackup(zip,dir,8388608L,m);List<Long> ids=new ArrayList<>();for(ActivitiesScreen.SearchHit h:ActivitiesScreen.searchRead(restored.getReadableDatabase(),"早读",true,0))ids.add(h.id);searchNeed(ids.equals(all)&&Arrays.equals(wire,restored.exportState()),"fresh backup restoration, exact complete wire and search IDs");}
         searchPass("unchanged_all_cells_reopen_and_independent_backup_restore");
+        activitySearchSchema3Phase(c);
+    }
+    private static final String SEARCH_V3_DB="schema3-activity-search-ci.db";
+    private static final String SEARCH_V3_TARGET="schema3-search-roundtrip-ci.db";
+    private void searchV3Pass(String label){log.append("ACTIVITY_SEARCH_V3_NATIVE ").append(label).append(" PASS\n");}
+    /** Independent schema3 read/restore tail. The original schema4 UI phase above remains unchanged. */
+    private void activitySearchSchema3Phase(Context c)throws Exception{
+        Path root=Files.createTempDirectory(c.getCacheDir().toPath(),"search-v3-reservation-");
+        Path control=root.resolve(SEARCH_V3_TARGET);reserveSearchDatabase(control,SEARCH_V3_TARGET);byte[] marker={3,7,3};Files.write(control,marker);
+        boolean refused=false;try{reserveSearchDatabase(control,SEARCH_V3_TARGET);}catch(IOException expected){refused=true;}
+        searchNeed(refused&&Arrays.equals(marker,Files.readAllBytes(control)),"v3 restore target refuses existing file");
+        Path source=c.getDatabasePath(SEARCH_V3_DB).toPath(),target=c.getDatabasePath(SEARCH_V3_TARGET).toPath();
+        reserveSearchDatabase(source,SEARCH_V3_DB);reserveSearchDatabase(target,SEARCH_V3_TARGET);
+        byte[] before,wire;
+        try(AppDatabase db=AppDatabase.openSchema3(c,SEARCH_V3_DB)){
+            searchNeed(db.getReadableDatabase().getVersion()==3,"v3 source user_version=3");
+            log.append("ACTIVITY_SEARCH_V3_SCOPE schema=3 user_version=3 read_only=true\n");
+            db.addCategory(301,"同名分类");db.addCategory(302,"同名分类");db.addApplication(303,"复用应用","");
+            db.addActivity(3101,301,303,"同名活动");db.addActivity(3102,302,303,"同名活动");db.addActivity(3103,302,303,"同名活动");
+            db.addTodo("v3-keep","v3 备份保留");db.recordBatch("v3-batch",List.of(row("v3-money",3102,"2028-03-01",321)));
+            db.savePath(3101,List.of("只在路径里的内容"));db.saveTags(3101,List.of("只在标签里的内容"));
+            db.createNote("v3-private-note",3102,"私密笔记");NoteDocument note=new NoteDocument();note.add(NoteDocument.Block.text("v3-private-block","只在私密正文里的内容",true));db.saveNote("v3-private-note",note.snapshot());
+            try(AppDatabase.ActivityArchivePlan plan=db.prepareActivityArchive(3103,true)){searchNeed(db.confirmActivityArchive(plan),"v3 archived fixture");}
+            before=appendCells(SEARCH_V3_DB,true);wire=db.exportState();
+            List<Long> active=new ArrayList<>(),all=new ArrayList<>();for(ActivitiesScreen.SearchHit h:ActivitiesScreen.searchRead(db.getReadableDatabase(),"同名活动",false,0))active.add(h.id);for(ActivitiesScreen.SearchHit h:ActivitiesScreen.searchRead(db.getReadableDatabase(),"同名活动",true,0))all.add(h.id);
+            searchNeed(active.equals(Arrays.asList(3101L,3102L))&&all.equals(Arrays.asList(3101L,3102L,3103L)),"v3 same-name stable IDs and archive scope");
+            searchNeed(ActivitiesScreen.searchRead(db.getReadableDatabase(),"只在路径里的内容",true,0).isEmpty()&&ActivitiesScreen.searchRead(db.getReadableDatabase(),"只在标签里的内容",true,0).isEmpty()&&ActivitiesScreen.searchRead(db.getReadableDatabase(),"只在私密正文里的内容",true,0).isEmpty(),"v3 path tag private text excluded");
+            searchNeed(Arrays.equals(before,appendCells(SEARCH_V3_DB,true)),"v3 queries leave every source cell unchanged");
+        }
+        searchV3Pass("schema3_user_version_same_name_ids_query_scope_no_write");
+        try(AppDatabase reopened=AppDatabase.openSchema3(c,SEARCH_V3_DB)){
+            searchNeed(reopened.getReadableDatabase().getVersion()==3&&Arrays.equals(wire,reopened.exportState())&&Arrays.equals(before,appendCells(SEARCH_V3_DB,true)),"v3 reopen preserves wire and cells");
+            Path zip=Files.createTempDirectory(c.getCacheDir().toPath(),"search-v3-backup-").resolve("source.ptodo12");MediaRepository media=new MediaRepository(zip.getParent().resolve("media"),1048576);reopened.exportBackup(zip,media);
+            try(AppDatabase restored=AppDatabase.openSchema3(c,SEARCH_V3_TARGET)){restored.restoreBackup(zip,zip.getParent(),8388608L,media);List<Long> ids=new ArrayList<>();for(ActivitiesScreen.SearchHit h:ActivitiesScreen.searchRead(restored.getReadableDatabase(),"同名活动",true,0))ids.add(h.id);searchNeed(restored.getReadableDatabase().getVersion()==3&&ids.equals(Arrays.asList(3101L,3102L,3103L))&&Arrays.equals(wire,restored.exportState()),"v3 backup restore preserves search IDs and schema");}
+            searchNeed(Arrays.equals(before,appendCells(SEARCH_V3_DB,true)),"v3 source remains unchanged after independent restore target");
+        }
+        searchV3Pass("schema3_reopen_backup_restore_zero_change");
+        log.append("ACTIVITY_SEARCH_V3_RESULT schema3 2/2 PASS\n");
     }
     private static void templateNeed(boolean b,String label){if(!b)throw new AssertionError("activity template: "+label);}
     private void templatePass(String label){log.append("ACTIVITY_TEMPLATE_NATIVE ").append(label).append(" PASS\n");}
@@ -947,6 +1004,7 @@ public final class V12DeviceTest extends Instrumentation {
         for(int d=1;d<=8;d++){int w=d<5?80:48,h=d<5?48:80;photoPng(photoMarkdown(sources[d]),w,h,photoExpected(raw,d,0,0,w,h,false),"Markdown "+d);}photoPass("markdown_current_public_pixels_only");
         for(int d:new int[]{6,7})photoPaged(dir,sources[d],raw,d);photoPass("png_page_exact_and_pdf_marker_positions");
         int[] expected=photoExpected(raw,6,9,20,30,40,true);photoStore(dir,sources[6],expected,3);photoPass("schema3_cancel_stale_confirm_reopen_restore");photoStore(dir,sources[6],expected,4);photoPass("schema4_cancel_stale_confirm_reopen_restore_with_shortcut");
+        DerivedBackupRoundTripChecks.run(ctx,log);
     }
     private void schedulePass(String name){log.append("SCHEDULE_NATIVE ").append(name).append(" PASS\n");}
     private static void scheduleNeed(boolean yes,String why){if(!yes)throw new AssertionError(why);}

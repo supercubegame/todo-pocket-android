@@ -39,6 +39,8 @@ jobs:
       emulator: ${{ steps.emulator.outcome }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
       - name: Java and fixed build tools
         run: |
           set -euo pipefail
@@ -58,7 +60,47 @@ jobs:
         run: |
           set -o pipefail
           python3 tools/verify.py build 2>&1 | tee build.log
+      - name: Check whether this main push can publish a test release
+        id: release_scope
+        shell: bash
+        env:
+          TRIGGER: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          publish=true
+          reason=existing-policy
+          if [[ "$TRIGGER" == push && "$REF" == refs/heads/main ]]; then
+            publish=false
+            reason=unverified-main-diff
+            if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && "$AFTER" =~ ^[0-9a-f]{40}$ ]] &&
+               git cat-file -e "${BEFORE}^{commit}" 2>/dev/null &&
+               git cat-file -e "${AFTER}^{commit}" 2>/dev/null &&
+               git merge-base --is-ancestor "$BEFORE" "$AFTER" 2>/dev/null &&
+               [[ "$(git rev-parse HEAD)" == "$AFTER" ]]; then
+              scope=( .
+                ':(exclude).github/workflows/android.yml'
+                ':(exclude).github/workflows/todo-management.yml'
+                ':(exclude).github/workflows/category-drag.yml'
+                ':(exclude).github/workflows/app-catalog.yml'
+                ':(exclude).github/workflows/custom-fields.yml'
+                ':(exclude).github/workflows/shortcut-storage.yml'
+              )
+              rc=0
+              git diff --no-ext-diff --ignore-submodules=none --no-renames --quiet "$BEFORE" "$AFTER" -- "${scope[@]}" || rc=$?
+              case "$rc" in
+                0) reason=only-reviewed-workflow-paths-or-empty ;;
+                1) publish=true; reason=other-path-changed ;;
+                *) reason=unreadable-main-diff ;;
+              esac
+            fi
+          fi
+          printf 'publish=%s\n' "$publish" >> "$GITHUB_OUTPUT"
+          printf 'Test release: publish=%s reason=%s\n' "$publish" "$reason" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish installable test APK
+        if: steps.release_scope.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -74,7 +116,7 @@ jobs:
           set -euo pipefail
           python3 tools/emulator_gate.py 2>&1 | tee ui.log
       - name: Attach emulator evidence
-        if: steps.emulator.outcome == 'success'
+        if: steps.emulator.outcome == 'success' && steps.release_scope.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" delivery/*.png delivery/ui-result.json

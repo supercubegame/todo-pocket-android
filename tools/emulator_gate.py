@@ -2979,6 +2979,8 @@ def broken26_host():
 
 
 def parser_selftest():
+    from verify_note_owner_ui import host as note_owner_host
+    note_owner_host()
     late_derive_host()
     from verify_draft_font import full_evidence_controls
     full_evidence_controls()
@@ -3114,6 +3116,13 @@ def verify_database(adb):
     try:verify_search_device(adb)
     except Exception as exc:
         search_error=exc;print('ACTIVITY_SEARCH_PHASE_NOT_ACCEPTED '+repr(exc),flush=True)
+    # Borrow the template test DB name only while fresh. The native phase moves its closed,
+    # owned sample aside; template afterwards keeps its original exclusive-create contract.
+    from verify_note_owner_ui import run_one as run_note_owner
+    note_owner_error=None
+    try:run_note_owner(adb,SERIAL,API,ROOT,os.environ)
+    except Exception as exc:
+        note_owner_error=exc;print('NOTE_OWNER_PHASE_NOT_ACCEPTED '+repr(exc),flush=True)
     template_error=None
     try:verify_template_device(adb)
     except Exception as exc:
@@ -3157,6 +3166,7 @@ def verify_database(adb):
         'release_ready': False}, indent=2))
     if calendar_error is not None:raise calendar_error
     if search_error is not None:raise search_error
+    if note_owner_error is not None:raise note_owner_error
     if template_error is not None:raise template_error
     if photo_error is not None:raise photo_error
     if schedule_error is not None:raise schedule_error

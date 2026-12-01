@@ -1782,3 +1782,6 @@ if __name__ == "__main__":
     import sys
     assert sys.argv[1:] == ["selftest"]
     selftest()
+    from verify_note_rename_callback import main as check_rename_callbacks
+    from verify_field_note_share import selftest as check_field_note_share
+    check_rename_callbacks(); check_field_note_share()

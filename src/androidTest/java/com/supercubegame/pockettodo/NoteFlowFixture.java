@@ -8,7 +8,7 @@ import java.util.*;
 
 /** Disposable schema-4 data plus an independent read-only SQL oracle, not exportState(). */
 final class NoteFlowFixture {
-    static final String DB=MainActivity.ACTIVITY_TEMPLATE_TEST_DB, OLD="同名笔记", NEW="改名后的标题";
+    static final String DB=MainActivity.ACTIVITY_TEMPLATE_TEST_DB, OLD="同名笔记", NEW="改名后的标题", SECOND_72="sibling-72-b";
     static final String[] SUFFIX={"-journal","-wal","-shm"};
     static void need(boolean yes,String what){if(!yes)throw new AssertionError("note-owner-ui: "+what);}
     static void reserve(Path path) throws Exception {
@@ -33,9 +33,9 @@ final class NoteFlowFixture {
         try(AppDatabase db=AppDatabase.openSchema4(c,DB)){
             db.addCategory(7,"同名验收");db.addApplication(9,"示例应用","");db.addActivity(71,7,9,"活动甲");db.addActivity(72,7,9,"活动乙");
             db.defineField("f-active","当前字段","TEXT",Collections.emptyList());db.defineField("f-archived","归档字段","TEXT",Collections.emptyList());
-            db.createNote("ordinary-71",71,OLD);db.createNote("sibling-72",72,OLD);
+            db.createNote("ordinary-71",71,OLD);db.createNote("sibling-72",72,OLD);db.createNote(SECOND_72,72,OLD);
             db.createFieldNote("active-71",71,"f-active",OLD);db.createFieldNote("archived-71",71,"f-archived",OLD);
-            String[] ids={"ordinary-71","sibling-72","active-71","archived-71"};String[] body={"普通公开正文","兄弟公开正文","字段公开正文","归档公开正文"};
+            String[] ids={"ordinary-71","sibling-72",SECOND_72,"active-71","archived-71"};String[] body={"普通公开正文","兄弟公开正文","兄弟第二篇普通正文","字段公开正文","归档公开正文"};
             for(int i=0;i<ids.length;i++)db.saveNote(ids[i],Arrays.asList(NoteDocument.Block.text("pub"+i,body[i],false),NoteDocument.Block.text("private"+i,"私有正文"+i,true)));
             db.archiveField("f-archived",true);
         }
@@ -62,10 +62,10 @@ final class NoteFlowFixture {
         }
         String field(String table,List<String> row,String col){int i=columns.get(table).indexOf(col);need(i>=0,"column absent: "+col);return row.get(i);}
         void fixture(){
-            need(version==4&&rows.get("notes").size()==4&&rows.get("blocks").size()==8&&rows.get("field_notes").size()==2,"nonempty fixture shape");
-            String[] ids={"ordinary-71","sibling-72","active-71","archived-71"}, bodies={"普通公开正文","兄弟公开正文","字段公开正文","归档公开正文"};
+            need(version==4&&rows.get("notes").size()==5&&rows.get("blocks").size()==10&&rows.get("field_notes").size()==2,"nonempty fixture shape");
+            String[] ids={"ordinary-71","sibling-72",SECOND_72,"active-71","archived-71"}, bodies={"普通公开正文","兄弟公开正文","兄弟第二篇普通正文","字段公开正文","归档公开正文"};
             for(int i=0;i<ids.length;i++){
-                List<String> n=find("notes","id","T"+ids[i]);need(field("notes",n,"title").equals("T"+OLD)&&field("notes",n,"activity_id").equals(i==1?"I72":"I71"),"same-name owner fixture");
+                List<String> n=find("notes","id","T"+ids[i]);need(field("notes",n,"title").equals("T"+OLD)&&field("notes",n,"activity_id").equals(i==1||i==2?"I72":"I71"),"same-name owner fixture");
                 for(int b=0;b<2;b++){
                     List<String> r=find("blocks","id","T"+(b==0?"pub":"private")+i);need(field("blocks",r,"note_id").equals("T"+ids[i])&&field("blocks",r,"position").equals("I"+b)&&field("blocks",r,"private").equals("I"+b)&&field("blocks",r,"text").equals("T"+(b==0?bodies[i]:"私有正文"+i)),"ordered body fixture");
                 }

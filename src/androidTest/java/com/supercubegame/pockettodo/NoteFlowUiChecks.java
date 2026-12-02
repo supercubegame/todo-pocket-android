@@ -38,9 +38,23 @@ final class NoteFlowUiChecks implements AutoCloseable {
         }));
     }
     void clickDesc(String key)throws Exception{widget(key,true,null,true);}void clickText(String key)throws Exception{widget(key,false,null,true);}void waitDescText(String key,String value)throws Exception{widget(key,true,value,false);}
+    private void findAttached(View v,String key,boolean desc,String expected,List<View> out){
+        if(v.isAttachedToWindow()&&v.isEnabled()&&(desc?key.contentEquals(String.valueOf(v.getContentDescription())):v instanceof TextView&&key.contentEquals(((TextView)v).getText()))&&(expected==null||v instanceof TextView&&expected.contentEquals(((TextView)v).getText())))out.add(v);
+        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int k=0;k<g.getChildCount();k++)findAttached(g.getChildAt(k),key,desc,expected,out);}
+    }
+    private View attached(String key,boolean desc,String expected){List<View> found=new ArrayList<>();findAttached(app.getWindow().getDecorView(),key,desc,expected,found);need(found.size()<=1,"ambiguous attached control: "+key);return found.isEmpty()?null:found.get(0);}
+    private boolean centeredVisible(View v){if(v==null||!v.isAttachedToWindow()||!v.isShown()||v.getWidth()<=0||v.getHeight()<=0)return false;Rect r=new Rect();return v.getLocalVisibleRect(r)&&r.contains(v.getWidth()/2,v.getHeight()/2);}
+    private boolean requestReveal(View v){if(v==null)return false;if(centeredVisible(v))return true;int w=v.getWidth(),h=v.getHeight();if(w<=0||h<=0)return false;v.requestRectangleOnScreen(new Rect(0,0,w,h),true);return false;}
+    /** Main-thread View path for controls inside the app ScrollView. A miss is
+     * observation-only; waitFor owns the bounded timeout and never asserts early. */
+    void revealDesc(String key,String expected)throws Exception{waitFor("reveal "+key,()->ui(()->{if(!ready())return null;View v=attached(key,true,expected);return v!=null&&requestReveal(v)?Boolean.TRUE:null;}));}
+    void revealText(String text)throws Exception{waitFor("reveal text "+text,()->ui(()->{if(!ready())return null;View v=attached(text,false,text);return v!=null&&requestReveal(v)?Boolean.TRUE:null;}));}
+    View captureDescView(String key,String expected)throws Exception{return waitFor("capture "+key,()->ui(()->{if(!ready())return null;View v=attached(key,true,expected);return v!=null&&centeredVisible(v)?v:null;}));}
+    void waitReplaced(View old,String key,String expected)throws Exception{waitFor("new attached "+key,()->ui(()->{if(!ready()||old==null||old.isAttachedToWindow())return null;View fresh=attached(key,true,expected);return fresh!=null&&fresh!=old&&fresh.getParent()!=null&&requestReveal(fresh)?Boolean.TRUE:null;}));}
     void step(String label){log.append("NOTE_OWNER_NATIVE ").append(label).append(" PASS\n");}
     void assertOnlyRename()throws Exception{waitFocused();NoteFlowFixture.Image actual=NoteFlowFixture.read(file);need(original.expectedRename().same(actual),"a stored cell other than the target title and single revision changed, or the expected write was absent");current=actual;}
     void assertCurrentSnapshot()throws Exception{waitFocused();need(current!=null&&current.same(NoteFlowFixture.read(file)),"supposedly read-only navigation/cancel changed stored rows");}
+    void assertOriginalSnapshot()throws Exception{waitFocused();need(original!=null&&original.same(NoteFlowFixture.read(file)),"early same-title save changed a stored row");}
     static boolean free(){return !MainActivity.isolatedShortcutTest&&!MainActivity.isolatedRestoreUndoTest&&!MainActivity.isolatedScheduleBookTest&&!MainActivity.isolatedNoteDeleteTest&&!MainActivity.isolatedNoteThumbnailTest&&MainActivity.isolatedDraftFontScale==0&&!MainActivity.isolatedCategoryImpactTest&&!MainActivity.isolatedActivitySearchTest&&!MainActivity.isolatedActivityTemplateTest&&!MainActivity.isolatedStartupTest&&!MainActivity.isolatedActivationTest;}
     private void runCase(Bundle args)throws Exception{
         int api=Build.VERSION.SDK_INT;String nonce=args.getString("noteNonce");
@@ -50,11 +64,11 @@ final class NoteFlowUiChecks implements AutoCloseable {
         need(free(),"another fixture route already owns the process");
         log.append("NOTE_OWNER_SCOPE api=").append(api).append(" nonce=").append(nonce).append(" package=").append(PKG).append(" hardware=ranchu\n");
         NoteFlowFixture.reserve(file);initial=Os.lstat(file.toString());need(OsConstants.S_ISREG(initial.st_mode)&&initial.st_uid==android.os.Process.myUid(),"new file ownership");
-        NoteFlowFixture.seed(c);original=NoteFlowFixture.read(file);original.fixture();current=original;step("owned_schema4_four_notes_eight_blocks");
+        NoteFlowFixture.seed(c);original=NoteFlowFixture.read(file);original.fixture();current=original;step("owned_schema4_five_notes_ten_blocks");
         MainActivity.isolatedActivityTemplateTest=true;hook=true;launchRequested=true;
         app=(MainActivity)ins.startActivitySync(new Intent(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         waitFocused();need(ui(()->Files.isSameFile(file,Paths.get(app.shortcutTestScreen().db.getReadableDatabase().getPath()))),"display DB differs from seeded and independently read DB");
-        NoteRenameUiScenario.run(this);NoteShareUiScenario.run(this);
+        EarlySameTitleUiScenario.run(this);NoteRenameUiScenario.run(this);NoteShareUiScenario.run(this);
     }
     static void run(Instrumentation i,Bundle args,StringBuilder log)throws Exception{
         try(NoteFlowUiChecks t=new NoteFlowUiChecks(i,log)){t.runCase(args);}

@@ -2,6 +2,9 @@ package com.supercubegame.pockettodo;
 
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.View;
+import android.graphics.Rect;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -26,31 +29,105 @@ final class EarlySameTitleUiScenario {
     }
     private static AccessibilityNodeInfo exactText(AccessibilityNodeInfo root,String text){
         List<AccessibilityNodeInfo> all=root.findAccessibilityNodeInfosByText(text);AccessibilityNodeInfo result=null;
-        try{for(AccessibilityNodeInfo n:all)if(n.isVisibleToUser()&&n.isEnabled()&&PKG.equals(String.valueOf(n.getPackageName()))&&text.equals(String.valueOf(n.getText()))){need(result==null,"ambiguous exact text "+text);result=AccessibilityNodeInfo.obtain(n);}return result;}
+        try{for(AccessibilityNodeInfo n:all)if(n.isVisibleToUser()&&n.isEnabled()&&PKG.equals(String.valueOf(n.getPackageName()))&&text.equals(String.valueOf(n.getText()))){need(result==null,"ambiguous exact text "+text);result=n;}return result==null?null:AccessibilityNodeInfo.obtain(result);}
         finally{for(AccessibilityNodeInfo n:all)n.recycle();}
     }
     private static boolean windowTitle(AccessibilityNodeInfo root,String title){
         AccessibilityNodeInfo n=exactText(root,title);if(n==null)return false;
         try{return n.getWindowId()==root.getWindowId();}finally{n.recycle();}
     }
-    private static boolean pickerRow(AccessibilityNodeInfo n,int window){
-        String type=String.valueOf(n.getClassName());
-        return n.getWindowId()==window&&PKG.equals(String.valueOf(n.getPackageName()))&&n.isVisibleToUser()
-            &&n.isEnabled()&&n.isClickable()&&!type.endsWith("ListView")&&!type.endsWith("DecorView");
+    private static final class Obs {
+        String window="unknown",dialog="unknown",row="unknown",action="none"; int exact=-1;
+        public String toString(){return "window="+window+" dialog="+dialog+" exact="+exact+" row="+row+" action="+action;}
+    }
+    private static boolean owned(AccessibilityNodeInfo n,int w){return n.getWindowId()==w&&PKG.equals(String.valueOf(n.getPackageName()))&&n.isVisibleToUser()&&n.isEnabled();}
+    private static boolean kind(AccessibilityNodeInfo n,String suffix){return String.valueOf(n.getClassName()).endsWith(suffix);}
+    private static Rect bounds(AccessibilityNodeInfo n){Rect b=new Rect();n.getBoundsInScreen(b);return b;}
+    // Every entry is an individually acquired handle. The final entry must be the
+    // nearest ListView; the click owner must be *below* it, inside the target row.
+    private static final class Target implements AutoCloseable {
+        final List<AccessibilityNodeInfo> path=new ArrayList<>(); final List<Rect> boxes=new ArrayList<>(); int click=-1;
+        boolean same(Target o){return o!=null&&click==o.click&&path.equals(o.path)&&boxes.equals(o.boxes);}
+        public void close(){for(AccessibilityNodeInfo n:path)n.recycle();}
+    }
+    private static Target locate(AccessibilityNodeInfo root,String text,Obs s){
+        s.dialog="unknown";s.row="unknown";s.exact=-1;
+        s.window=root==null?"absent":PKG.equals(String.valueOf(root.getPackageName()))?"app":"foreign";
+        if(!s.window.equals("app"))return null;
+        s.dialog=windowTitle(root,"选择笔记")?"yes":"no";if(!s.dialog.equals("yes"))return null;
+        List<AccessibilityNodeInfo> all=root.findAccessibilityNodeInfosByText(text);
+        Target t=new Target();boolean keep=false;
+        try{
+            AccessibilityNodeInfo label=null;s.exact=0;
+            for(AccessibilityNodeInfo n:all){
+                if(!PKG.equals(String.valueOf(n.getPackageName()))||!n.isVisibleToUser()||!n.isEnabled()||!text.equals(String.valueOf(n.getText())))continue;
+                s.exact++;label=n;
+            }
+            if(s.exact==0){s.row="absent";return null;}
+            need(s.exact==1,"ambiguous exact picker label");
+            AccessibilityNodeInfo node=AccessibilityNodeInfo.obtain(label);
+            while(node!=null){
+                if(t.path.contains(node)){node.recycle();throw new AssertionError("picker parent cycle");}
+                t.path.add(node);t.boxes.add(bounds(node));
+                if(!owned(node,root.getWindowId())){s.row="foreign_or_inactive";return null;}
+                int i=t.path.size()-1;
+                if(kind(node,"ListView")){
+                    if(i==0){s.row="list_is_label";return null;}
+                    Rect b=t.boxes.get(0);int x=b.centerX(),y=b.centerY();
+                    if(b.width()<=0||b.height()<=0||!t.boxes.get(i).contains(x,y)||!t.boxes.get(i-1).contains(x,y)
+                            ||(t.click>=0&&!t.boxes.get(t.click).contains(x,y))){s.row="clipped";return null;}
+                    s.row=t.click<0?"touch":"click";keep=true;return t;
+                }
+                if(kind(node,"DecorView"))break;
+                if(t.click<0&&node.isClickable())t.click=i;
+                node=node.getParent();
+            }
+            s.row="outside_list";return null;
+        }finally{for(AccessibilityNodeInfo n:all)n.recycle();if(!keep)t.close();}
+    }
+    // Bit 1: exact node visited; bit 2: an overlapping visible branch or incomplete
+    // tree. Android node handles compare by underlying node identity, not Java ==.
+    private static int hitMask(AccessibilityNodeInfo n,AccessibilityNodeInfo exact,int x,int y){
+        int mask=n.equals(exact)?1:0;
+        for(int i=0;i<n.getChildCount();i++){
+            AccessibilityNodeInfo child=n.getChild(i);if(child==null)return mask|2;
+            try{mask|=hitMask(child,exact,x,y);}finally{child.recycle();}
+        }
+        if((mask&1)==0&&n.isVisibleToUser()&&bounds(n).contains(x,y))mask|=2;
+        return mask;
     }
     private static void clickPickerText(NoteFlowUiChecks t,String text)throws Exception{
-        freshRoot(t,"picker item "+text,root->{
-            if(!windowTitle(root,"选择笔记"))return null;
-            AccessibilityNodeInfo exact=exactText(root,text);if(exact==null)return null;
-            try{
-                if(exact.getWindowId()!=root.getWindowId())return null;
-                AccessibilityNodeInfo row=pickerRow(exact,root.getWindowId())?AccessibilityNodeInfo.obtain(exact):exact.getParent();
-                if(row==null)return null;
-                try{if(!pickerRow(row,root.getWindowId()))return null;
-                    need(row.performAction(AccessibilityNodeInfo.ACTION_CLICK),"picker row refused "+text);return Boolean.TRUE;
-                }finally{row.recycle();}
-            }finally{exact.recycle();}
-        });
+        Obs s=new Obs();try{
+            t.waitFor("picker item "+text,()->{
+                AccessibilityNodeInfo first=t.ins.getUiAutomation().getRootInActiveWindow();
+                try(Target seen=locate(first,text,s)){
+                    if(seen==null)return null; // Poll observations only, never repeat input.
+                    AccessibilityNodeInfo fresh=t.ins.getUiAutomation().getRootInActiveWindow();
+                    try{
+                        if(fresh==null||!first.equals(fresh)||first.getWindowId()!=fresh.getWindowId()){
+                            s.window="changed";throw new AssertionError("picker window changed before input");
+                        }
+                        try(Target target=locate(fresh,text,s)){
+                            need(seen.same(target),"picker row or layout changed before input");
+                            Rect b=target.boxes.get(0);int x=b.centerX(),y=b.centerY();
+                            need(hitMask(fresh,target.path.get(0),x,y)==1,"picker label missing from fresh tree or covered");
+                            if(target.click>=0){
+                                s.action="click";need(target.path.get(target.click).performAction(AccessibilityNodeInfo.ACTION_CLICK),"picker row refused click");
+                            }else{
+                                long down=SystemClock.uptimeMillis();
+                                MotionEvent press=MotionEvent.obtain(down,down,MotionEvent.ACTION_DOWN,x,y,0);
+                                try{press.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);s.action="down";
+                                    need(t.ins.getUiAutomation().injectInputEvent(press,true),"picker down refused");}finally{press.recycle();}
+                                MotionEvent release=MotionEvent.obtain(down,SystemClock.uptimeMillis(),MotionEvent.ACTION_UP,x,y,0);
+                                try{release.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);s.action="up";
+                                    need(t.ins.getUiAutomation().injectInputEvent(release,true),"picker up refused");}finally{release.recycle();}
+                            }
+                            return Boolean.TRUE;
+                        }
+                    }finally{if(fresh!=null)fresh.recycle();}
+                }finally{if(first!=null)first.recycle();}
+            });
+        }catch(AssertionError failure){throw new AssertionError(failure.getMessage()+" ["+s+"]",failure);}
     }
     private static void editorIdentity(NoteFlowUiChecks t,String id,int index)throws Exception{
         t.revealDesc("note-selected-id",id);t.revealDesc("note-current",OLD+" · "+index+" / 2");

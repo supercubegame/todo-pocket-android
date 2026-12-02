@@ -272,8 +272,8 @@ final class FieldScreen {
         });
     }
     private static final class NoteRow {
-        final String id,title;
-        NoteRow(String id,String title){this.id=id;this.title=title;}
+        final String id,title,summary;
+        NoteRow(String id,String title,String summary){this.id=id;this.title=title;this.summary=summary;}
     }
     private static final class Notes {
         final CustomFields.Definition field;
@@ -291,9 +291,10 @@ final class FieldScreen {
                 }
                 try(Cursor c=sql.rawQuery("SELECT n.id,n.title,f.field_id FROM notes n LEFT JOIN field_notes f ON f.note_id=n.id WHERE n.activity_id=? ORDER BY n.rowid",new String[]{Long.toString(activity)})){
                     while(c.moveToNext()){
-                        NoteRow note=new NoteRow(c.getString(0),c.getString(1));
-                        if(c.isNull(2))result.available.add(note);
-                        else if(field.equals(c.getString(2)))result.linked.add(note);
+                        String id=c.getString(0),title=c.getString(1);
+                        if(c.isNull(2))result.available.add(new NoteRow(id,title,""));
+                        else if(field.equals(c.getString(2)))
+                            result.linked.add(new NoteRow(id,title,NoteDocument.summary(host.db.noteBlocks(id))));
                     }
                 }
                 sql.setTransactionSuccessful();return result;
@@ -332,6 +333,9 @@ final class FieldScreen {
                 leaveNote.setOnClickListener(unused->{if(canSubmit(loading,leaveNote))returnToNotes.run();});
                 new NoteEditorScreen(host,activity,note.title,f.id,returnToNotes).load(note.id);
             });
+            TextView summary=host.text(note.summary,15,TodayScreen.MUTED);
+            summary.setContentDescription("field-note-summary-"+note.id);summary.setMaxLines(2);
+            body.addView(summary);
             Button unlink=button(body,"解除关联","field-note-unlink-"+note.id);unlink.setEnabled(!f.archived);
             unlink.setOnClickListener(v->prepareNote(p,unlink,f,note,2));
         }

@@ -611,7 +611,7 @@ public final class MainActivity extends Activity {
                             Intent chooser=PagedShareIntent.chooser(getPackageName(),batch.mime,PagedShareProvider.makeReady(this,batch));
                             synchronized(sendOwner){
                                 if(epoch!=sendEpoch||isFinishing()||isDestroyed())throw new IOException("Share owner expired");
-                                startActivity(chooser);launched=true;
+                                startActivity(chooser);launched=true;batch.handoff();
                             }
                             sql.setTransactionSuccessful();
                         }finally{sql.endTransaction();}

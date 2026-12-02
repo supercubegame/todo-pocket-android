@@ -2,6 +2,7 @@ package com.supercubegame.pockettodo;
 
 import java.io.*;
 import java.nio.file.*;
+import java.nio.channels.*;
 import java.security.*;
 import java.util.*;
 import java.util.zip.*;
@@ -12,10 +13,55 @@ import java.util.zip.*;
  */
 final class FinalShareAttachments {
     private static final int LIMIT=16*1024*1024, MAX_PAGES=64, WIDTH=595, HEIGHT=842;
+    static final String OWNER_LOCK=".owner.lock", STAGING=".staging", STAGING_TMP=".staging.tmp";
+    static final int STAGING_MAGIC=0x53544731;
     static final class Batch implements AutoCloseable {
         final String mime; final Path directory; final List<Path> files;
+        FileChannel ownerChannel; FileLock ownerLock; boolean issued,handedOff,closed;
         Batch(String m,Path d,List<Path> f){mime=m; directory=d; files=Collections.unmodifiableList(new ArrayList<>(f));}
-        @Override public void close() throws IOException { erase(directory); }
+        Batch(String m,Path d,List<Path> f,FileChannel c,FileLock l){this(m,d,f);ownerChannel=c;ownerLock=l;}
+        private synchronized void releaseOwner() throws IOException {
+            IOException failure=null;
+            try{if(ownerLock!=null&&ownerLock.isValid())ownerLock.release();}catch(IOException e){failure=e;}
+            try{if(ownerChannel!=null&&ownerChannel.isOpen())ownerChannel.close();}catch(IOException e){if(failure==null)failure=e;}
+            ownerLock=null;ownerChannel=null;
+            if(failure!=null)throw failure;
+        }
+        /** Transfer the private directory to the provider grant after startActivity succeeds.
+         * This releases the process owner without deleting the published bytes. */
+        synchronized void handoff() throws IOException {
+            if(closed)throw new IOException("Share batch already closed");
+            if(handedOff)return;
+            handedOff=true;releaseOwner();
+        }
+        /** Abort a prepared handoff, including an already-written ready marker. */
+        synchronized void abort() throws IOException {
+            if(closed)return;handedOff=false;close();
+        }
+        @Override public synchronized void close() throws IOException {
+            if(closed)return;closed=true;IOException failure=null;
+            try{releaseOwner();}catch(IOException e){failure=e;}
+            if(!handedOff)try{erase(directory);}catch(IOException e){if(failure==null)failure=e;}
+            if(failure!=null)throw failure;
+        }
+    }
+    private static FileLock claimLock(Path dir,FileChannel[] holder)throws IOException{
+        Path lock=dir.resolve(OWNER_LOCK);FileChannel c=FileChannel.open(lock,StandardOpenOption.CREATE,StandardOpenOption.WRITE);
+        FileLock l;try{l=c.tryLock();}catch(OverlappingFileLockException busy){c.close();return null;}
+        if(l==null){c.close();return null;}holder[0]=c;return l;
+    }
+    private static void writeStaging(Path dir,String mime,int count)throws IOException{
+        Path tmp=dir.resolve(STAGING_TMP),dst=dir.resolve(STAGING);Files.deleteIfExists(tmp);
+        try(FileChannel c=FileChannel.open(tmp,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);DataOutputStream out=new DataOutputStream(Channels.newOutputStream(c))){
+            out.writeInt(STAGING_MAGIC);out.writeInt(1);out.writeLong(System.currentTimeMillis());out.writeLong(android.os.SystemClock.elapsedRealtime());
+            out.writeInt("application/zip".equals(mime)?0:"application/pdf".equals(mime)?1:2);out.writeInt(count);out.flush();c.force(true);
+        }
+        try{Files.move(tmp,dst,StandardCopyOption.ATOMIC_MOVE);}catch(AtomicMoveNotSupportedException e){Files.deleteIfExists(tmp);throw new IOException("Atomic staging marker unsupported",e);}
+    }
+    static synchronized void claimOwner(Batch batch)throws IOException{
+        if(batch.ownerLock!=null&&batch.ownerLock.isValid())return;
+        FileChannel[] holder=new FileChannel[1];FileLock l=claimLock(batch.directory,holder);if(l==null)throw new IOException("Share staging owner unavailable");
+        try{writeStaging(batch.directory,batch.mime,batch.files.size());batch.ownerChannel=holder[0];batch.ownerLock=l;}catch(IOException e){try{l.release();}finally{holder[0].close();}throw e;}
     }
     // Fixed generated names only; never expand an archive-supplied path.
     private static void erase(Path dir) throws IOException {
@@ -79,8 +125,9 @@ final class FinalShareAttachments {
         require(approved!=null && approved.length>0 && approved.length<=LIMIT && previewDigest!=null && previewDigest.length==32,"output budget or identity");
         byte[] payload=approved.clone(); require(MessageDigest.isEqual(previewDigest,digest(payload)),"output differs from preview");
         require(outbox!=null && Files.isDirectory(outbox, LinkOption.NOFOLLOW_LINKS),"private staging directory required");
-        Path d=Files.createTempDirectory(outbox,"export-");List<Path> files=new ArrayList<>();boolean success=false;
+        Path d=Files.createTempDirectory(outbox,"export-");List<Path> files=new ArrayList<>();boolean success=false;FileChannel ownerChannel=null;FileLock ownerLock=null;
         try {
+            FileChannel[] holder=new FileChannel[1];ownerLock=claimLock(d,holder);require(ownerLock!=null,"share staging owner unavailable");ownerChannel=holder[0];writeStaging(d,format==0?"application/zip":format==1?"application/pdf":"image/png",format==0?1:previewPages);
             if(format==0){
                 verifyMarkdownWire(payload,previewPages,previewDigest);Path dst=d.resolve("PocketTodo-notes.zip");
                 Files.write(dst,payload,StandardOpenOption.CREATE_NEW);
@@ -110,7 +157,7 @@ final class FinalShareAttachments {
                     require(z.getNextEntry()==null,"unexpected extra page or asset");
                 }
             }
-            Batch batch=new Batch(format==0?"application/zip":format==1?"application/pdf":"image/png",d,files);success=true;return batch;
-        }finally{if(!success)erase(d);}
+            Batch batch=new Batch(format==0?"application/zip":format==1?"application/pdf":"image/png",d,files,ownerChannel,ownerLock);success=true;return batch;
+        }finally{if(!success){try{if(ownerLock!=null&&ownerLock.isValid())ownerLock.release();}finally{if(ownerChannel!=null&&ownerChannel.isOpen())ownerChannel.close();erase(d);}}}
     }
 }

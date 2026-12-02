@@ -12,6 +12,7 @@ import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import java.io.*;
 import java.nio.file.*;
+import java.nio.channels.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.*;
@@ -34,16 +35,104 @@ public final class PagedShareProvider extends ContentProvider {
     static Path outbox(Context c)throws IOException{
         Path root=c.getCacheDir().toPath().resolve("approved-exports");Files.createDirectories(root);require(Files.isDirectory(root,LinkOption.NOFOLLOW_LINKS));return root;
     }
-    // Before staging, remove only expired private session directories. Never evict live grants.
+    // Before staging, remove only directories whose own app-private marker shows
+    // both clocks have advanced past the handoff window. Filesystem mtime is advisory
+    // and may move independently. Missing, malformed, incomplete, or clock-regressed
+    // markers are retained; lookup independently checks each requested attachment.
+    private static final class Marker {final long wall,mono;final boolean zip,pdf;final long[] sizes;Marker(long w,long m,boolean z,boolean p,long[] s){wall=w;mono=m;zip=z;pdf=p;sizes=s;}}
+    private static Marker marker(Path dir){
+        Path marker=dir.resolve(MARKER);if(!Files.isRegularFile(marker,LinkOption.NOFOLLOW_LINKS))return null;
+        try{
+            if(Files.size(marker)>600L)return null;
+            Marker parsed;
+            try(DataInputStream in=new DataInputStream(Files.newInputStream(marker,LinkOption.NOFOLLOW_LINKS))){
+                int version=in.readInt();long wall=in.readLong(),mono=in.readLong();
+                if((version!=1&&version!=2)||wall<=0||mono<0)return null;
+                boolean zip=version==2,pdf=!zip&&in.readBoolean();
+                int count=in.readInt();if((zip&&count!=1)||(!zip&&(pdf?count!=1:count<1||count>64)))return null;
+                long[] sizes=new long[count];long total=0;for(int i=0;i<count;i++){long size=in.readLong();if(size<=0||size>BYTE_LIMIT-total)return null;sizes[i]=size;total+=size;}
+                if(in.read()!=-1)return null;parsed=new Marker(wall,mono,zip,pdf,sizes);
+            }
+            try(DirectoryStream<Path> files=Files.newDirectoryStream(dir)){
+                return exactMembers(parsed.zip,parsed.pdf,parsed.sizes,files)?parsed:null;
+            }
+        }catch(IOException|RuntimeException invalid){return null;}
+    }
+    // DirectoryStream order is unspecified. Match page names to marker positions, not iteration positions.
+    static boolean exactMembers(boolean zip,boolean pdf,long[] sizes,Iterable<Path> files)throws IOException{
+        Map<String,Long> expected=new HashMap<>();
+        for(int i=0;i<sizes.length;i++)expected.put(zip?"PocketTodo-notes.zip":name(pdf,i),sizes[i]);
+        boolean markerSeen=false;
+        for(Path file:files){
+            String n=file.getFileName().toString();
+            if(MARKER.equals(n)){if(markerSeen)return false;markerSeen=true;continue;}
+            if(internal(n))continue;
+            Long b=expected.remove(n);
+            if(b==null||!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)!=b.longValue())return false;
+        }
+        return markerSeen&&expected.isEmpty();
+    }
+    private static boolean internal(String n){return FinalShareAttachments.OWNER_LOCK.equals(n)||FinalShareAttachments.STAGING.equals(n)||FinalShareAttachments.STAGING_TMP.equals(n)||MARKER.equals(n)||MARKER_TMP.equals(n);}
+    private static final String MARKER_TMP=".share-ready.tmp";
+    private static final class Stage {final long wall,mono;final int format,count;Stage(long w,long m,int f,int c){wall=w;mono=m;format=f;count=c;}}
+    private static Stage staging(Path dir){
+        Path p=dir.resolve(FinalShareAttachments.STAGING);if(!Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS))return null;
+        try(DataInputStream in=new DataInputStream(Files.newInputStream(p,LinkOption.NOFOLLOW_LINKS))){
+            if(Files.size(p)>128||in.readInt()!=FinalShareAttachments.STAGING_MAGIC||in.readInt()!=1)return null;
+            long wall=in.readLong(),mono=in.readLong();int format=in.readInt(),count=in.readInt();
+            if(wall<=0||mono<0||format<0||format>2||count<1||count>64||in.read()!=-1)return null;
+            return new Stage(wall,mono,format,count);
+        }catch(IOException|RuntimeException invalid){return null;}
+    }
+    private static boolean lockFree(Path dir,FileChannel[] holder)throws IOException{
+        Path path=dir.resolve(FinalShareAttachments.OWNER_LOCK);if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS))return false;
+        FileChannel c=FileChannel.open(path,StandardOpenOption.WRITE);FileLock l;try{l=c.tryLock();}catch(OverlappingFileLockException busy){c.close();return false;}
+        if(l==null){c.close();return false;}holder[0]=c;return true;
+    }
+    private static void eraseChildren(Path dir)throws IOException{try(DirectoryStream<Path> files=Files.newDirectoryStream(dir)){for(Path f:files)Files.deleteIfExists(f);}}
+    private static boolean sameStage(Stage a,Stage b){return a!=null&&b!=null&&a.wall==b.wall&&a.mono==b.mono&&a.format==b.format&&a.count==b.count;}
+    private static boolean stagingMembers(Path dir,Stage s)throws IOException{
+        Set<String> expected=new HashSet<>();
+        for(int i=0;i<s.count;i++)expected.add(s.format==0?"PocketTodo-notes.zip":s.format==1?"PocketTodo-notes.pdf":name(false,i));
+        try(DirectoryStream<Path> ds=Files.newDirectoryStream(dir)){
+            for(Path f:ds){String n=f.getFileName().toString();
+                if(FinalShareAttachments.OWNER_LOCK.equals(n)||FinalShareAttachments.STAGING.equals(n)||FinalShareAttachments.STAGING_TMP.equals(n))continue;
+                if(MARKER.equals(n)||MARKER_TMP.equals(n))return false;
+                if(!expected.remove(n)||!Files.isRegularFile(f,LinkOption.NOFOLLOW_LINKS))return false;
+            }
+        }
+        return expected.isEmpty();
+    }
+    private static boolean expiredStaging(Path dir,long wall,long mono)throws IOException{
+        // Claim the owner lock before inspecting the staging marker. Otherwise a publisher
+        // can finish between an unlocked expiry read and tryLock, and the old snapshot can
+        // delete a newly issued, valid directory.
+        FileChannel[] holder=new FileChannel[1];if(!lockFree(dir,holder))return false;
+        try{
+            if(Files.isRegularFile(dir.resolve(MARKER),LinkOption.NOFOLLOW_LINKS))return false;
+            Stage stamp=staging(dir);if(stamp==null||wall<stamp.wall||mono<stamp.mono||wall-stamp.wall<WINDOW_MS||mono-stamp.mono<WINDOW_MS)return false;
+            Stage confirm=staging(dir);if(!sameStage(stamp,confirm)||!stagingMembers(dir,confirm))return false;
+            if(Files.isRegularFile(dir.resolve(MARKER),LinkOption.NOFOLLOW_LINKS))return false;
+            eraseChildren(dir);Files.deleteIfExists(dir);return true;
+        }finally{if(holder[0]!=null&&holder[0].isOpen())holder[0].close();}
+    }
+    private static boolean expiredIssued(Path dir,long wall,long mono)throws IOException{
+        Marker stamp=marker(dir);if(stamp==null||wall<stamp.wall||mono<stamp.mono||wall-stamp.wall<WINDOW_MS||mono-stamp.mono<WINDOW_MS)return false;
+        Path lock=dir.resolve(FinalShareAttachments.OWNER_LOCK);
+        if(Files.exists(lock,LinkOption.NOFOLLOW_LINKS)){FileChannel[] holder=new FileChannel[1];if(!lockFree(dir,holder))return false;try{eraseChildren(dir);}finally{try{holder[0].close();}finally{Files.deleteIfExists(dir);}}return true;}
+        eraseChildren(dir);Files.deleteIfExists(dir);return true;
+    }
+    private static boolean expired(Path dir,long wall,long mono){
+        Marker stamp=marker(dir);if(stamp==null)return false;
+        return wall>=stamp.wall&&mono>=stamp.mono&&wall-stamp.wall>=WINDOW_MS&&mono-stamp.mono>=WINDOW_MS;
+    }
     static void prune(Path root)throws IOException{
-        long now=System.currentTimeMillis();int retained=0;
+        long wall=System.currentTimeMillis(),mono=SystemClock.elapsedRealtime();int retained=0;
         try(DirectoryStream<Path> sessions=Files.newDirectoryStream(root)){
             for(Path dir:sessions){
                 require(SESSION.matcher(dir.getFileName().toString()).matches()&&Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS));
-                Path marker=dir.resolve(MARKER);long at=Files.getLastModifiedTime(Files.exists(marker,LinkOption.NOFOLLOW_LINKS)?marker:dir,LinkOption.NOFOLLOW_LINKS).toMillis();
-                if(at>now||now-at>=WINDOW_MS){
-                    try(DirectoryStream<Path> files=Files.newDirectoryStream(dir)){for(Path f:files)Files.delete(f);}Files.delete(dir);
-                }else retained++;
+                boolean removed=Files.isRegularFile(dir.resolve(MARKER),LinkOption.NOFOLLOW_LINKS)?expiredIssued(dir,wall,mono):expiredStaging(dir,wall,mono);
+                if(!removed)retained++;
             }
         }
         require(retained<4);
@@ -55,6 +144,7 @@ public final class PagedShareProvider extends ContentProvider {
     static List<Uri> makeReady(Context c,FinalShareAttachments.Batch batch)throws IOException{
         Path root=outbox(c),dir=batch.directory;String session=dir.getFileName().toString();
         require(root.equals(dir.getParent())&&SESSION.matcher(session).matches()&&Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS));
+        FinalShareAttachments.claimOwner(batch);
         boolean pdf="application/pdf".equals(batch.mime),zip="application/zip".equals(batch.mime);int count=batch.files.size();require(((pdf||zip)&&count==1)||("image/png".equals(batch.mime)&&count>0&&count<=64));
         Path marker=dir.resolve(MARKER);List<Uri> uris=new ArrayList<>();long total=0;
         ByteArrayOutputStream sink=new ByteArrayOutputStream();
@@ -66,8 +156,13 @@ public final class PagedShareProvider extends ContentProvider {
                 uris.add(new Uri.Builder().scheme("content").authority(c.getPackageName()+".exports").appendPath("exports").appendPath(session).appendPath(n).build());
             }
         }
-        // Marker is written in full, before any URI is offered for a grant. Duplicate handoff fails.
-        Files.write(marker,sink.toByteArray(),StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);
+        // Publish only after every payload was checked. The temporary marker is internal,
+        // never a provider member; an atomic rename makes issued visibility all-or-nothing.
+        require(Files.exists(marker,LinkOption.NOFOLLOW_LINKS)?false:true);
+        Path tmp=dir.resolve(MARKER_TMP);Files.deleteIfExists(tmp);
+        try(FileChannel cmarker=FileChannel.open(tmp,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);OutputStream out=Channels.newOutputStream(cmarker)){out.write(sink.toByteArray());out.flush();cmarker.force(true);}
+        try{Files.move(tmp,marker,StandardCopyOption.ATOMIC_MOVE);}catch(AtomicMoveNotSupportedException e){Files.deleteIfExists(tmp);throw new IOException("Atomic share marker unsupported",e);}
+        Files.deleteIfExists(dir.resolve(FinalShareAttachments.STAGING));batch.issued=true;
         return Collections.unmodifiableList(uris);
     }
     static final class FileInfo {final Path path;final String name,mime;final long size; FileInfo(Path p,String n,String m,long s){path=p;name=n;mime=m;size=s;}}

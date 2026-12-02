@@ -48,8 +48,14 @@ public final class ActivityScheduleStore implements AutoCloseable {
     }
     static final class BookPage {final List<BookRow> items;final boolean more;BookPage(List<BookRow> r,boolean b){items=Collections.unmodifiableList(r);more=b;}}
     private static final String BOOK_SELECT="SELECT a.id,a.title,c.id,c.name,a.archived,s.days,s.first_day,s.last_day,s.zone_id FROM activities a JOIN categories c ON c.id=a.category_id LEFT JOIN activity_schedules s ON s.activity_id=a.id ";
-    synchronized BookPage page(long after,boolean today,Instant at){live();need(after>=0&&at!=null,"Invalid book page");List<BookRow> rows=new ArrayList<>();
-        try(Cursor c=db.rawQuery(BOOK_SELECT+"WHERE a.id>? "+(today?"AND a.archived=0 AND s.activity_id IS NOT NULL ":"")+"ORDER BY a.id"+(today?"":" LIMIT 25"),new String[]{Long.toString(after)})){
+    synchronized BookPage page(long after,boolean today,Instant at){return page(after,today,at,"");}
+    /** Read-only keyset page with a literal title filter. The ID remains the cursor,
+     * so equal titles from different activities cannot collapse into one result. */
+    synchronized BookPage page(long after,boolean today,Instant at,String rawQuery){
+        live();need(after>=0&&at!=null&&rawQuery!=null,"Invalid book page");
+        String query=rawQuery;List<BookRow> rows=new ArrayList<>();
+        String where="WHERE a.id>? AND instr(lower(a.title),lower(?))>0 "+(today?"AND a.archived=0 AND s.activity_id IS NOT NULL ":"");
+        try(Cursor c=db.rawQuery(BOOK_SELECT+where+"ORDER BY a.id"+(today?"":" LIMIT 25"),new String[]{Long.toString(after),query})){
             while(c.moveToNext()){BookRow r=new BookRow(this,c);if(today&&(r.rule==null||!r.rule.dueAt(at)))continue;if(rows.size()==24)return new BookPage(rows,true);rows.add(r);}return new BookPage(rows,false);}}
     synchronized Review reviewShown(BookRow shown,ActivitySchedule proposed){need(shown!=null&&shown.owner==this,"Foreign displayed row");return reviewChecked(shown.id,shown,proposed);}
     synchronized int[] bookCounts(){live();int[] out=new int[3];try(Cursor c=db.rawQuery("SELECT (SELECT count(*) FROM activities),(SELECT count(*) FROM activity_schedules),(SELECT count(*) FROM media)",null)){need(c.moveToFirst(),"Missing counts");for(int i=0;i<3;i++)out[i]=c.getInt(i);}return out;}

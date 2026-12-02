@@ -173,7 +173,36 @@ jobs:
            static void create(){click("field-new");text("field-name","Same");click("field-create");drain();}
            static String id(){return h.db.defs.keySet().iterator().next();}
            static void edit(){click("field-edit-"+id());drain();}
+           static void summaryViews(View v,List<String> ids,List<String> texts){
+            String prefix="field-note-summary-";
+            if(v.key.startsWith(prefix)){ids.add(v.key.substring(prefix.length()));texts.add(((TextView)v).getText().toString());}
+            for(View child:v.children)summaryViews(child,ids,texts);
+           }
+           static void summaries(){
+            h=new TodayScreen();screen=new FieldScreen(h,1,()->h.content());
+            h.db.defineField("current","Same","TEXT",List.of());h.db.defineField("other","Same","TEXT",List.of());
+            List<String> want=List.of("public","hidden","empty","image");
+            for(String id:List.of("public","unlinked","hidden","foreignField","empty","foreignOwner","image")){
+             h.db.notes.put(id,new String[]{id.equals("foreignOwner")?"2":"1","Same","body-"+id});
+             if(!id.equals("unlinked"))h.db.links.put(id,id.equals("foreignField")?"other":"current");
+            }
+            h.db.blocks.put("public",List.of(NoteDocument.Block.text("p0","PRIVATE_SENTINEL_mixed",true),NoteDocument.Block.text("p1","  public body  ",false)));
+            h.db.blocks.put("hidden",List.of(NoteDocument.Block.text("h0","PRIVATE_SENTINEL_only",true)));
+            h.db.blocks.put("empty",List.of());
+            h.db.blocks.put("image",List.of(NoteDocument.Block.image("i0","asset","not the summary",false)));
+            int writes=h.db.writes;
+            screen.open(h.root);drain();click("field-notes-current");drain();
+            System.out.println("FIELD_SUMMARY_FIXTURE_READY");
+            List<String> ids=new ArrayList<>(),texts=new ArrayList<>();summaryViews(h.root,ids,texts);
+            if(!ids.equals(want))throw new AssertionError("summary_row_scope "+ids);
+            if(!h.db.blockReads.equals(want))throw new AssertionError("summary_read_scope "+h.db.blockReads);
+            if(texts.stream().anyMatch(t->t.contains("PRIVATE_SENTINEL")))throw new AssertionError("summary_private");
+            if(!texts.equals(List.of("public body","私有内容（摘要已隐藏）","空笔记","图片笔记")))throw new AssertionError("summary_values "+texts);
+            if(h.db.writes!=writes)throw new AssertionError("summary_writes");
+            System.out.println("FIELD_SUMMARY_ROWS_OK ids="+String.join(",",ids)+" reads="+h.db.blockReads.size());
+           }
            public static void main(String[]a){
+            if(a.length==1&&a[0].equals("summaries")){summaries();return;}
             open();need(h.db.writes==0,"open_readonly");System.out.println("FIELD_UI_RENDER_WITNESS");
             click("field-new");click("field-create");need(h.db.writes==0&&!((TextView)one("field-validation")).text.isEmpty(),"blank_create");
             text("field-name","Same");View create=one("field-create");create.performClick();create.performClick();need(h.queue.size()==1,"create_pending_once");drain();need(h.db.defs.size()==1&&h.db.writes==1,"create_once");
@@ -369,6 +398,12 @@ jobs:
           class AppDatabase {
            Map<String,CustomFields.Definition>defs=new LinkedHashMap<>();List<String>value=List.of();int writes;boolean fail,readFail;FieldEditPlan last;
            Map<String,String[]>notes=new LinkedHashMap<>();Map<String,String>links=new LinkedHashMap<>();int attempts;
+           Map<String,List<NoteDocument.Block>>blocks=new LinkedHashMap<>();List<String>blockReads=new ArrayList<>();
+           List<NoteDocument.Block> noteBlocks(String id){
+            String[] n=notes.get(id);if(n==null)throw new IllegalArgumentException("missing note "+id);
+            blockReads.add(id);if(blocks.containsKey(id))return List.copyOf(blocks.get(id));
+            return n[2].isEmpty()?List.of():List.of(NoteDocument.Block.text(id+"-body",n[2],false));
+           }
            static class FieldEditPlan{CustomFields.Definition def;List<String>values;boolean closed;void close(){closed=true;}CustomFields.Definition definition(){return def;}List<String>values(){return values;}}
            SQLiteDatabase getReadableDatabase(){return new SQLiteDatabase(this);}
            CustomFields.Definition fieldDefinition(String id){return defs.get(id);}List<String>fieldValue(long a,String id){return value;}
@@ -387,20 +422,22 @@ jobs:
           class Ledger {
            static String identifier(String s){if(s==null||s.trim().isEmpty())throw new IllegalArgumentException();return s;}
            static void positive(long n){if(n<=0)throw new IllegalArgumentException();}
-           static boolean hasNull(List<?>s){for(Object v:s)if(v==null)return true;return false;}
+           static boolean hasNull(Collection<?>s){for(Object v:s)if(v==null)return true;return false;}
            static LocalDate validDate(LocalDate date){return date;}
           }
           '''
           
           raw=(product/"FieldScreen.java").read_bytes()
           fields=(product/"CustomFields.java").read_bytes()
+          document=(product/"NoteDocument.java").read_bytes()
           code=clean(raw.decode()).replace("android.database.sqlite.SQLiteDatabase","SQLiteDatabase")
           model=clean(fields.decode()).replace("public final class CustomFields","final class CustomFields")
+          note=clean(document.decode()).replace("public final class NoteDocument","final class NoteDocument")
           with tempfile.TemporaryDirectory() as d:
               f=Path(d)/"Harness.java"
-              def execute(candidate):
-                  f.write_text(HARNESS+LEDGER+model+candidate)
-                  return subprocess.run(["java",str(f)],capture_output=True,text=True,timeout=30)
+              def execute(candidate,doc=note,*args):
+                  f.write_text(HARNESS+LEDGER+model+doc+candidate)
+                  return subprocess.run(["java",str(f),*args],capture_output=True,text=True,timeout=30)
               good=execute(code)
               assert good.returncode==0,(good.stdout,good.stderr)
               lines=good.stdout.splitlines()
@@ -434,8 +471,27 @@ jobs:
                   assert "FIELD_UI_CREATE_WITNESS" in result.stdout
                   killed.append(label)
                   print("FIELD_UI_COMPILED_WITNESSED_MUTANT "+label)
+              witness="FIELD_SUMMARY_FIXTURE_READY"
+              summary=execute(code,note,"summaries")
+              assert summary.returncode==0 and summary.stdout.splitlines()[-2:]==[witness,"FIELD_SUMMARY_ROWS_OK ids=public,hidden,empty,image reads=4"],(summary.stdout,summary.stderr)
+              print(summary.stdout,end="")
+              summary_killed=[]
+              for scope,old,new,label in (
+                  ("screen","else if(field.equals(c.getString(2)))","else if(!c.isNull(2))","summary_row_scope"),
+                  ("screen",'new NoteRow(id,title,"")',"new NoteRow(id,title,NoteDocument.summary(host.db.noteBlocks(id)))","summary_read_scope"),
+                  ("screen","host.text(note.summary,15,TodayScreen.MUTED)","host.text(note.title,15,TodayScreen.MUTED)","summary_values"),
+                  ("doc","if(b.privateContent){hidden=true;continue;}","if(false){hidden=true;continue;}","summary_private"),
+              ):
+                  subject=code if scope=="screen" else note
+                  assert subject.count(old)==1 and new!=old,(scope,old)
+                  mutant=subject.replace(old,new)
+                  bad=execute(mutant if scope=="screen" else code,mutant if scope=="doc" else note,"summaries")
+                  assert bad.returncode==1 and bad.stdout.splitlines()==summary.stdout.splitlines()[:-1] and "java.lang.AssertionError: "+label in bad.stderr,(label,bad.stdout,bad.stderr)
+                  summary_killed.append(label)
+              print("FIELD_SUMMARY_MUTANTS "+",".join(summary_killed))
               print("FIELDS_UI_HOST "+json.dumps(dict(status="PASS",assertions=len(checks),compiled_witnessed_mutants=killed,
                   field_screen_sha256=hashlib.sha256(raw).hexdigest(),custom_fields_sha256=hashlib.sha256(fields).hexdigest(),
+                  note_document_sha256=hashlib.sha256(document).hexdigest(),summary_rows=4,summary_mutants=summary_killed,
                   commit=os.environ.get("GITHUB_SHA","LOCAL"),scope="ACTUAL_FIELDSCREEN_CUSTOMFIELDS_WITH_ANDROID_DB_LEDGER_ACTIVITYMODEL_DOUBLES_NOT_DEVICE",
                   not_covered=["sqlite_atomicity","host_abandoned_without_detachment","real_android_lifecycle","date_policy_range","physical_gestures"],release_ready=False)))
           FIELD_UI_PY

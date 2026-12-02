@@ -956,6 +956,7 @@ jobs:
           import emulator_gate as gate
           import verify_exports
           from verify_schema3 import PAGED_BACKEND_LABELS,PAGED_PREVIEW_LABELS,require_registration,certificate,exception_evidence
+          from verify_paged_exports import external_receiver_report
           started=time.monotonic()
           result={'status':'FAIL','commit':os.environ['GITHUB_SHA'],'run_id':os.environ['GITHUB_RUN_ID'],
             'api':gate.API,'scope':'PARALLEL_EXPORT_BACKEND_PREVIEW_AND_SYNTHETIC_NATIVE_MULTIPAGE_NOT_FULL_REGRESSION',
@@ -1014,6 +1015,7 @@ jobs:
             assert document==paged['instrumentation']['markdown_system_send'] and document['status']=='PASS' and document['source']==result['commit'] and document['run']==result['run_id'] and document['api']==gate.API
             assert document['run_attempt']==os.environ['GITHUB_RUN_ATTEMPT'] and document['completion']=='SENDER_ACK_EXACT_AND_TERMINAL_INSTRUMENTATION' and document['preview_guards']=='UNCHECKED_CANCEL_STALE_NO_CHOOSER'
             assert document['readonly_exact'] is True and document['action']=='android.intent.action.SEND' and document['mime']=='application/zip' and document['sender_uid']!=document['receiver_uid'] and len(paged['instrumentation']['external_receiver'])==3
+            receiver_shape=external_receiver_report(paged['instrumentation']['external_receiver'], paged['instrumentation']['external_receiver_expected'], dict(source=result['commit'],run=result['run_id'],run_attempt=os.environ['GITHUB_RUN_ATTEMPT'],api=gate.API))
             assert len(document['observed'])==1 and document['observed'][0]['name']=='PocketTodo-notes.zip' and document['markdown_archive']['members']==['notes.md','assets/image-1.png'] and document['markdown_archive']['references']==2
             result['markdown_system_send']=document
             result['codec']=codec
@@ -1778,7 +1780,8 @@ jobs:
           from pathlib import Path
           sys.path.insert(0,'tools')
           from verify_schema3 import PAGED_BACKEND_LABELS,PAGED_PREVIEW_LABELS
-          source,run=os.environ['GITHUB_SHA'],os.environ['GITHUB_RUN_ID']
+          from verify_paged_exports import external_receiver_report
+          source,run,attempt=(os.environ[k] for k in ('GITHUB_SHA','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT'))
           LOSS_LABELS=["exact_old_identity","old_process_absent_picker_retained","stale_owner_no_nonempty_output",
               "exact_new_identity","loss_preserves_all_tables_media","fresh_explicit_selection_and_consent",
               "fresh_saved_independent_output_and_state"]
@@ -1883,6 +1886,14 @@ jobs:
           native_negative=native_controls()
           scope='PARALLEL_EXPORT_BACKEND_PREVIEW_AND_SYNTHETIC_NATIVE_MULTIPAGE_NOT_FULL_REGRESSION'
           stages=['installed_exact_product','codec_and_actual_preview','synthetic_native_saved','receipt_verified']
+          def receiver_report_ok(value,api):
+            try:
+              instrumentation=value['codec']['paged_exports']['instrumentation']
+              external_receiver_report(instrumentation['external_receiver'],instrumentation['external_receiver_expected'],
+                dict(source=source,run=run,run_attempt=attempt,api=api))
+              return True
+            except Exception:
+              return False
           def observe(value,api):
             if not isinstance(value,dict):return False
             codec=value.get('codec',{})
@@ -1904,9 +1915,23 @@ jobs:
               paged.get('status')=='PASS' and paged.get('commit')==source and paged.get('run_id')==run and
               type(paged.get('api')) is int and paged['api']==api and
               paged.get('labels')==PAGED_BACKEND_LABELS and type(paged.get('checks')) is int and paged['checks']==29 and
-              preview.get('labels')==PAGED_PREVIEW_LABELS and type(preview.get('checks')) is int and preview['checks']==22)
+              preview.get('labels')==PAGED_PREVIEW_LABELS and type(preview.get('checks')) is int and preview['checks']==22 and
+              receiver_report_ok(value,api))
           def matrix(values):
             return isinstance(values,dict) and set(values)=={'26','34'} and all(observe(values[str(a)],a) for a in (26,34))
+          def synthetic_receiver_fixture(api):
+            # Self-contained report positive only; never reads collected/real device output.
+            import hashlib
+            from verify_paged_exports import _deterministic_paged_png,_decoded_png_feature,build_receiver_manifest
+            raws=[_deterministic_paged_png(i) for i in (1,2,3)]
+            pages=[dict(name='page-%03d.png'%i,bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest(),**_decoded_png_feature(raw)) for i,raw in enumerate(raws,1)]
+            ident=dict(source=source,run=run,run_attempt=attempt,api=api,sender='com.sender',sender_uid=10001,receiver_uid=10002)
+            expected=[
+              build_receiver_manifest(**dict(ident,nonce='1'*31+'1',mime='application/pdf',files=[dict(name='PocketTodo-notes.pdf',bytes=3,sha256=hashlib.sha256(b'pdf').hexdigest())])),
+              build_receiver_manifest(**dict(ident,nonce='1'*31+'2',mime='image/png',files=[pages[0]])),
+              build_receiver_manifest(**dict(ident,nonce='1'*31+'3',mime='image/png',files=pages))]
+            observed=[dict(e,status='PASS',scope='SYNTHETIC_DISTINCT_UID_RECEIVER_NOT_REAL_APP_UX',observed=copy.deepcopy(e['files'])) for e in expected]
+            return dict(external_receiver=observed,external_receiver_expected=expected)
           pair={}
           for api in (26,34):
             identity={'status':'PASS','commit':source,'run_id':run,'api':api}
@@ -1914,8 +1939,31 @@ jobs:
               durable_upgrade_ready=False,native_saf='SYNTHETIC_IMAGE_MULTIPAGE_ONLY',elapsed_seconds=1,
               native_image_pages=native_sample(api,source,run),
               codec=dict(identity,paged_exports=dict(identity,checks=29,labels=PAGED_BACKEND_LABELS[:],
-                preview_ui={'checks':22,'labels':PAGED_PREVIEW_LABELS[:]})))
+                preview_ui={'checks':22,'labels':PAGED_PREVIEW_LABELS[:]},
+              instrumentation=synthetic_receiver_fixture(api))))
           assert matrix(pair)
+          receiver_negative=0
+          # These identities must differ even when the real run uses a former sentinel.
+          other_attempt=str(int(attempt)+1)
+          other_identity=dict(source=('1' if source=='0'*40 else '0')*40,
+                              run=str(int(run)+1),run_attempt=other_attempt)
+          def change_only_page_pixels(x):
+            page=x['codec']['paged_exports']['instrumentation']['external_receiver'][2]['observed'][1]
+            original=page['pixel_sha256']
+            page['pixel_sha256']=('1' if original[0]=='0' else '0')+original[1:]
+          def change_both_identities(x):
+            records=x['codec']['paged_exports']['instrumentation']
+            for k in ('external_receiver','external_receiver_expected'):records[k][0].update(other_identity)
+          for api in (26,34):
+            for label,mutate in (
+              ('missing_receiver_fields',lambda x:x['codec']['paged_exports']['instrumentation'].pop('external_receiver')),
+              ('wrong_receiver_run',lambda x:[r.update(run=other_identity['run']) for r in x['codec']['paged_exports']['instrumentation']['external_receiver']]),
+              ('wrong_receiver_attempt',lambda x:[r.update(run_attempt=other_attempt) for r in x['codec']['paged_exports']['instrumentation']['external_receiver']]),
+              ('wrong_receiver_api',lambda x:[r.update(api=26 if api==34 else 34) for r in x['codec']['paged_exports']['instrumentation']['external_receiver']]),
+              ('wrong_page_pixel',change_only_page_pixels),
+              ('self_consistent_other_round',change_both_identities)):
+              bad=copy.deepcopy(pair);mutate(bad[str(api)]);assert not matrix(bad),'receiver mutation survived '+label;receiver_negative+=1
+          assert receiver_negative==12
           negative=0
           def reject(value):
             global negative
@@ -1941,8 +1989,8 @@ jobs:
             except (OSError,ValueError,AssertionError) as exc:
               devices[str(api)]={'status':'NOT_VERIFIED','error':repr(exc)}
           passed=matrix(devices)
-          doc={'commit':source,'run_id':run,'status':'PASS' if passed else 'NOT_VERIFIED',
-            'scope':scope,'devices':devices,'observer_controls':{'positive':1,'negative':negative,'native_positive':1,'native_negative':native_negative,'loss_positive':1,'loss_negative':loss_negative},
+          doc={'commit':source,'run_id':run,'run_attempt':attempt,'status':'PASS' if passed else 'NOT_VERIFIED',
+            'scope':scope,'devices':devices,'observer_controls':{'positive':1,'negative':negative,'native_positive':1,'native_negative':native_negative,'loss_positive':1,'loss_negative':loss_negative,'receiver_positive_pair':1,'receiver_negative':receiver_negative},
             'release_ready':False,'durable_upgrade_ready':False}
           data=(json.dumps(doc,ensure_ascii=False,indent=2)+'\n').encode()
           endpoint='https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+'/'

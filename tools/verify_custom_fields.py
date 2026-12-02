@@ -269,7 +269,7 @@ CASES=r'''
    need(state(h).equals(expectedValue(before,1,id,good(type))),"restore original value after clear");
   }
   String id;try(Cursor c=h.getReadableDatabase().rawQuery("SELECT id FROM fields WHERE type='TEXT'",null)){need(c.moveToFirst(),"text id");id=c.getString(0);}
-  h.createFieldNote("ui-linked",1,id,"Keep");click("field-edit-"+id,true);text("field-value-input","Discard");
+  h.createFieldNote("ui-linked",1,id,"Same");h.saveNote("ui-linked",Arrays.asList(com.supercubegame.pockettodo.NoteDocument.Block.text("scope-private-text","Hidden field fixture",true)));click("field-edit-"+id,true);text("field-value-input","Discard");
   before=state(h);click("field-cancel",true);pass(state(h).equals(before),"ui_cancel_readonly");
   click("field-rename-"+id,true);text("field-name","Renamed UI");before=state(h);click("field-rename-save",true);
   pass(state(h).equals(expectedDefinition(before,id,"name","3:Renamed UI")),"ui_rename_stable_id");
@@ -282,7 +282,8 @@ CASES=r'''
   try(AppDatabase notes=AppDatabase.openSchema3(getTargetContext(),name().replace(".db","-notes.db"))){
    pass(state(notes).toString().equals(read("notes-state")),"notes_restart");backup(notes,"notes");
   }
-  noteUi(h,id);
+  noteUi(h,id);need(fieldStepsDone==FIELD_STEPS.length,"missing observed field UI steps");
+  System.out.println("FIELD_NOTE_EXTRA_RESULT deleted "+fieldStepsDone+" PASS uid="+android.os.Process.myUid());
   save("ui-state",state(h).toString());save("ui-media",media().toString());
   pass(h.fieldNoteIds(1,id).equals(Arrays.asList("ui-linked"))&&h.fieldValue(2,id).isEmpty(),"ui_checkpoint");
  }
@@ -372,9 +373,12 @@ CASES=r'''
   pass(state(h).equals(before),"ui_notes_archive_readonly");click("field-notes-back",true);
   click("field-archive-"+field,true);click("field-archive-confirm",true);
   h.createNote("ui-plain",1,"Same");h.createNote("ui-foreign",2,"Same");
+  String otherField;try(Cursor q=h.getReadableDatabase().rawQuery("SELECT id FROM fields WHERE type=?",new String[]{"LONG_TEXT"})){need(q.moveToFirst(),"other real UI field");otherField=q.getString(0);need(!field.equals(otherField)&&!q.moveToNext(),"one different UI field");}
+  h.createFieldNote("ui-other-field",1,otherField,"Same");h.createFieldNote("ui-other-owner",2,field,"Same");
   h.saveNote("ui-plain",Arrays.asList(com.supercubegame.pockettodo.NoteDocument.Block.text("plain-text","Keep linked content",false)));
   before=state(h);click("field-notes-"+field,true);
   ui(()->{View root=one("field-notes-page",true);one("field-note-ui-linked",true);need(noteKeyCount(root,"field-note-create-keep")==0,"other owner hidden");});
+  verifyFieldRows("field_note_summary_first_scope",new String[]{"ui-linked"},new String[]{"私有内容（摘要已隐藏）"});
   pass(state(h).equals(before)&&h.fieldNoteIds(1,field).equals(Arrays.asList("ui-linked")),"ui_notes_list_scope");
   click("field-note-new",true);before=state(h);click("field-note-create",true);
   boolean[] visible={false};ui(()->visible[0]=((TextView)one("field-validation",true)).getText().length()>0);
@@ -389,6 +393,8 @@ CASES=r'''
   ui(()->need(noteKeyCount(one("field-notes-page",true),"field-note-candidate-ui-foreign")==0,"foreign candidate hidden"));
   ui(()->{old[0]=one("field-note-candidate-ui-plain",true);need(old[0].performClick(),"link witness");old[0].performClick();});ready();
   pass(state(h).equals(expectedNote(before,1,field,"ui-plain",null,"link")),"ui_notes_link");
+  String[] scopeIds={"ui-linked","ui-plain",created};String[] scopeText={"私有内容（摘要已隐藏）","Keep linked content","空笔记"};
+  verifyFieldRows("field_note_same_title_id_summary_order",scopeIds,scopeText);
   before=state(h);ui(()->old[0].performClick());ready();pass(state(h).equals(before),"ui_notes_link_replay");
   // The linked same-title note has a real, distinct body. Verify actual rendering,
   // then return through the editor callback rather than assuming the activity list.
@@ -402,6 +408,7 @@ CASES=r'''
   ui(()->{one("field-notes-page",true);one("field-note-ui-plain",true);one("field-note-"+created,true);});
   need(state(h).equals(before),"editor return list readonly");
   click("field-note-unlink-ui-plain",true);before=state(h);click("field-note-cancel",true);
+  verifyFieldRows("field_note_cancel_reopen_scope",scopeIds,scopeText);
   pass(state(h).equals(before),"ui_notes_unlink_cancel");
   click("field-note-unlink-ui-plain",true);before=state(h);
   ui(()->{old[0]=one("field-note-unlink-confirm",true);need(old[0].performClick(),"unlink witness");old[0].performClick();});ready();
@@ -421,6 +428,25 @@ CASES=r'''
   need(state(h).equals(expectedNote(before,1,field,created,null,"unlink")),"restore original link fixture using guarded UI");
   click("field-notes-back",true);click("field-archive-"+field,true);click("field-archive-confirm",true);
   pass(h.fieldNoteIds(1,field).equals(Arrays.asList("ui-linked"))&&h.noteBlocks("ui-plain").size()==1,"ui_notes_checkpoint");
+ }
+ static final String[] FIELD_STEPS={"field_note_summary_first_scope","field_note_same_title_id_summary_order","field_note_cancel_reopen_scope"};
+ int fieldStepsDone;
+ static void verifyRowSnapshot(List<String> ids,List<String> texts,String[] expectedIds,String[] expectedTexts){
+  need(ids.equals(Arrays.asList(expectedIds)),"field list exact IDs/order: "+ids);need(texts.equals(Arrays.asList(expectedTexts)),"field list summary mismatch");
+ }
+ static void captureSummary(View view,List<String> ids,List<String> texts){
+  CharSequence desc=view.getContentDescription();String tag=desc==null?"":desc.toString();String prefix="field-note-summary-";
+  if(tag.startsWith(prefix)){need(view instanceof TextView,"summary is a text view");ids.add(tag.substring(prefix.length()));texts.add(((TextView)view).getText().toString());}
+  if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)captureSummary(group.getChildAt(i),ids,texts);}
+ }
+ void verifyFieldRows(String step,String[] expectedIds,String[] expectedTexts)throws Exception{
+  need(fieldStepsDone<FIELD_STEPS.length&&FIELD_STEPS[fieldStepsDone].equals(step),"field UI step order");
+  ui(()->{View root=one("field-notes-page",true);List<String> ids=new ArrayList<>(),texts=new ArrayList<>();captureSummary(root,ids,texts);
+   verifyRowSnapshot(ids,texts,expectedIds,expectedTexts);
+   for(String id:expectedIds){need(("Same · "+id).contentEquals(((TextView)one("field-note-"+id,true)).getText()),"same-title row identity");}
+   for(String id:new String[]{"ui-other-field","ui-other-owner","create-keep"})need(noteKeyCount(root,"field-note-"+id)==0&&noteKeyCount(root,"field-note-summary-"+id)==0,"other owner/field visible");
+  });
+  fieldStepsDone++;System.out.println("FIELD_NOTE_EXTRA_PASS "+step);
  }
  static int noteKeyCount(View root,String key){
   int n=key.contentEquals(root.getContentDescription()==null?"":root.getContentDescription())?1:0;
@@ -821,6 +847,56 @@ def bind():
         linecache.cache[filename]=(len(s),None,s.splitlines(True),filename)
         exec(compile(s,filename,"exec"),globals())
 bind()
+# Both the generated Android driver and the existing final validate() look up parser() at call time.
+_legacy_field_parser=parser
+_original_field_fixture=fixture
+FIELD_NOTE_STEPS=("field_note_summary_first_scope","field_note_same_title_id_summary_order","field_note_cancel_reopen_scope")
+def parser():
+    old=_legacy_field_parser()
+    def observe(text, package, api, nonce, phase):
+        labels=old(text,package,api,nonce,phase)
+        lines=text.replace("\r\n","\n").splitlines()
+        marks=[(i,line) for i,line in enumerate(lines) if line.startswith("FIELD_NOTE_EXTRA_")]
+        if phase!="deleted":
+            if marks: raise AssertionError("unexpected field steps in "+phase)
+            return labels
+        target=[(i,line.removeprefix("INSTRUMENTATION_RESULT: stream=")) for i,line in enumerate(lines) if line.removeprefix("INSTRUMENTATION_RESULT: stream=").startswith("TODO_TARGET ")]
+        if len(target)!=1: raise AssertionError("field target missing or repeated")
+        uid=target[0][1].split()[2] # validated as a target UID by the legacy parser
+        want=["FIELD_NOTE_EXTRA_PASS "+k for k in FIELD_NOTE_STEPS]+["FIELD_NOTE_EXTRA_RESULT deleted 3 PASS uid="+uid]
+        if [line for _,line in marks]!=want: raise AssertionError("field steps, order or target UID")
+        end=lines.index("TODO_RESULT deleted "+str(len(labels))+" PASS");terminal=lines.index("INSTRUMENTATION_CODE: -1")
+        if not target[0][0]<marks[0][0]<=marks[-1][0]<end<terminal: raise AssertionError("field steps outside completed phase")
+        return labels
+    return observe
+def fixture(api):
+    # Host-only synthetic positive; never add markers to device input or to report validation.
+    value,manifest,logs=_original_field_fixture(api);phase="deleted"
+    marker="TODO_RESULT deleted "+str(len(EXPECTED[phase]))+" PASS";assert logs[phase].count(marker)==1
+    lines="".join("FIELD_NOTE_EXTRA_PASS "+k+"\n" for k in FIELD_NOTE_STEPS)+"FIELD_NOTE_EXTRA_RESULT deleted 3 PASS uid=10123\n"
+    logs[phase]=logs[phase].replace(marker,lines+marker);value[phase]["log_sha256"]=hashlib.sha256(logs[phase].encode()).hexdigest()
+    return value,manifest,logs
+def field_steps_host_selftest():
+    keys=["FIELD_NOTE_EXTRA_PASS "+k for k in FIELD_NOTE_STEPS];terminal="FIELD_NOTE_EXTRA_RESULT deleted 3 PASS uid=10123";positive=0;negative=0
+    for api in (26,34):
+        v,m,l=fixture(api);args=(api,"a"*40,"123","1");validate(v,m,l,*args);positive+=1
+        for fault in ("missing","none","duplicate","wrong_order","wrong_uid","wrong_nonce","elsewhere","late"):
+            value,manifest,logs=copy.deepcopy((v,m,l));txt=logs["deleted"]
+            if fault=="missing": txt=txt.replace(keys[1]+"\n","")
+            elif fault=="none": txt="\n".join(x for x in txt.split("\n") if not x.startswith("FIELD_NOTE_EXTRA_"))
+            elif fault=="duplicate": txt=txt.replace(keys[1],keys[1]+"\n"+keys[1])
+            elif fault=="wrong_order": txt=txt.replace(keys[0],"__swap__").replace(keys[1],keys[0]).replace("__swap__",keys[1])
+            elif fault=="wrong_uid": txt=txt.replace(terminal,terminal.replace("10123","10124"))
+            elif fault=="wrong_nonce": txt=txt.replace("123-1-"+str(api),"124-1-"+str(api))
+            elif fault=="elsewhere": logs["seed"]=logs["seed"].replace("TODO_RESULT seed",keys[0]+"\nTODO_RESULT seed")
+            else: txt=txt.replace(terminal+"\n","")+terminal+"\n"
+            logs["deleted"]=txt
+            for p in ("seed","deleted"): value[p]["log_sha256"]=hashlib.sha256(logs[p].encode()).hexdigest()
+            try:validate(value,manifest,logs,*args)
+            except AssertionError:negative+=1
+            else: raise AssertionError("actual final field validation ignored "+fault)
+    assert positive==2 and negative==16
+    print("FIELD_NATIVE_EVIDENCE_HOST positive=2 refused=16 legacy=186 no_device")
 
 def backup_selftest():
     """Compile the generated helper, with explicit backup/storage doubles."""
@@ -979,6 +1055,7 @@ public static void main(String[]a)throws Exception{
 
 def selftest():
     assert not sys.flags.optimize
+    field_steps_host_selftest()
     assert REQUIRED==EXPECTED and [len(EXPECTED[p]) for p in ("seed","deleted","undone")]==[108,76,2]
     assert len(set(sum(EXPECTED.values(),[])))==186
     rejected=0

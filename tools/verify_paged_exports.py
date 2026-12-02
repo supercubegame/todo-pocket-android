@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """APK pagination, preview and bounded native SAF text-export verification."""
 import hashlib
+import io
 import json
+import struct
+import zlib
 import os
 from pathlib import Path
 import re
@@ -890,7 +893,7 @@ def paged_signing_selftest():
     print("PAGED_SIGNING_HOST " + str(len(labels)) + " controls " + str(killed) +
           " implementation mutants; 2 caller wiring checks PASS NOT_GRADLE_OR_ANDROID", flush=True)
 
-RECEIVER_JAVA = 'package com.supercubegame.pockettodo.exportprobe;\n\nimport android.app.Activity;\nimport android.content.ClipData;\nimport android.content.Intent;\nimport android.content.pm.PackageManager;\nimport android.database.Cursor;\nimport android.net.Uri;\nimport android.os.Bundle;\nimport android.os.Process;\nimport android.provider.OpenableColumns;\nimport org.json.JSONArray;\nimport org.json.JSONObject;\nimport java.io.*;\nimport java.nio.charset.StandardCharsets;\nimport java.nio.file.*;\nimport java.security.MessageDigest;\nimport java.util.*;\n\n/** Synthetic CI receiver only; never part of the production APK. Expected outputs are\n * seeded separately into this receiver\'s private directory by the fixture runner, not\n * provided in extras by the sender. Receipt contains metadata, not file contents. */\npublic final class ReceiverActivity extends Activity {\n    private static void need(boolean ok,String msg)throws IOException { if(!ok)throw new IOException(msg); }\n    private static String hex(byte[] data){StringBuilder s=new StringBuilder();for(byte b:data)s.append(String.format(Locale.ROOT,"%02x",b&255));return s.toString();}\n    private static String sum(byte[] b)throws Exception{return hex(MessageDigest.getInstance("SHA-256").digest(b));}\n    /** This oracle is for the small public CI selection only. It is not present in the product APK. */\n    static JSONObject inspectMarkdown(byte[] body,JSONObject want)throws Exception{\n        need(body.length>0&&body.length<=65536,"unexpected CI ZIP budget");byte[][] values=new byte[2][];String[] names={"notes.md","assets/image-1.png"};\n        try(java.util.zip.ZipInputStream in=new java.util.zip.ZipInputStream(new ByteArrayInputStream(body))){\n            for(int i=0;i<names.length;i++){\n                java.util.zip.ZipEntry e=in.getNextEntry();need(e!=null&&!e.isDirectory()&&names[i].equals(e.getName()),"selected member order");\n                ByteArrayOutputStream w=new ByteArrayOutputStream();byte[] buf=new byte[2048];int n;while((n=in.read(buf))!=-1){need(n>0&&n<=65536-w.size(),"CI member exceeded budget");w.write(buf,0,n);}in.closeEntry();values[i]=w.toByteArray();\n            }need(in.getNextEntry()==null,"extra CI member");\n        }\n        String md=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(values[0])).toString();String ref="![Image](assets/image-1.png)";\n        int refs=md.split(java.util.regex.Pattern.quote(ref),-1).length-1;need(refs==2&&!md.contains("PRIVATE_NOTE_SECRET")&&!md.contains("UNSELECTED_ORIGINAL_SECRET"),"wrong referenced selection");\n        android.graphics.Bitmap pic=android.graphics.BitmapFactory.decodeByteArray(values[1],0,values[1].length);\n        need(pic!=null,"invalid received PNG");int w,h;byte[] rgba=new byte[48];try{\n            w=pic.getWidth();h=pic.getHeight();need(w==4&&h==3,"wrong derivative geometry");int[] pixels=new int[12];pic.getPixels(pixels,0,4,0,0,4,3);\n            for(int i=0;i<pixels.length;i++){int c=pixels[i];rgba[4*i]=(byte)(c>>>16);rgba[4*i+1]=(byte)(c>>>8);rgba[4*i+2]=(byte)c;rgba[4*i+3]=(byte)(c>>>24);}\n        }finally{pic.recycle();}\n        JSONObject seen=new JSONObject().put("members",new JSONArray().put(names[0]).put(names[1])).put("markdown_bytes",values[0].length).put("markdown_sha256",sum(values[0])).put("asset_sha256",sum(values[1])).put("pixel_sha256",sum(rgba)).put("width",w).put("height",h).put("references",refs);\n        for(String k:new String[]{"markdown_sha256","asset_sha256","pixel_sha256"})need(seen.getString(k).equals(want.getString(k)),"independent "+k);\n        for(String k:new String[]{"markdown_bytes","width","height","references"})need(seen.getInt(k)==want.getInt(k),"independent "+k);\n        need(seen.getJSONArray("members").toString().equals(want.getJSONArray("members").toString()),"independent members");return seen;\n    }\n    @Override public void onCreate(Bundle saved){super.onCreate(saved);\n        final Intent received=getIntent();final Path root=getFilesDir().toPath(), result=root.resolve("receipt.json");\n        new Thread(()->{JSONObject out=new JSONObject();boolean ok=false;\n            try {\n                need(!Files.exists(result),"old receipt");Path ready=root.resolve("expected.json");\n                need(Files.isRegularFile(ready) && Files.size(ready)>0 && Files.size(ready)<65536,"missing bounded receiver-side expectation");\n                JSONObject e=new JSONObject(new String(Files.readAllBytes(ready),StandardCharsets.UTF_8));\n                String pkg=e.getString("sender"), mime=e.getString("mime"),nonce=e.getString("nonce");\n                need(e.getInt("api")==android.os.Build.VERSION.SDK_INT && nonce.matches("[0-9a-f]{32}") && e.getString("source").matches("[0-9a-f]{40}") && e.getString("run").matches("[0-9]+"),"wrong acceptance identity");\n                out.put("source",e.getString("source"));out.put("run",e.getString("run"));out.put("nonce",nonce);out.put("api",android.os.Build.VERSION.SDK_INT);\n                out.put("run_attempt",e.getString("run_attempt"));out.put("receiver_uid",Process.myUid());\n                // The fixture runner records the sender UID independently when seeding expected.json.\n                need(Process.myUid()!=e.getInt("sender_uid"),"receiver must have a different UID");\n                boolean md="application/zip".equals(mime);need((md||"application/pdf".equals(mime)||"image/png".equals(mime)) && mime.equals(received.getType()),"wrong MIME");\n                JSONArray items=e.getJSONArray("files");int count=items.length();need(count>=1&&count<=64&&((!md&&!"application/pdf".equals(mime))||count==1),"invalid count");\n                boolean single=count==1;need((single?Intent.ACTION_SEND:Intent.ACTION_SEND_MULTIPLE).equals(received.getAction()),"wrong action");\n                int flags=received.getFlags();need((flags&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0 && (flags&(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION))==0,"not a temporary exact read grant");\n                List<Uri> uris=single?Collections.singletonList((Uri)received.getParcelableExtra(Intent.EXTRA_STREAM)):received.getParcelableArrayListExtra(Intent.EXTRA_STREAM);\n                ClipData clip=received.getClipData();need(uris!=null && uris.size()==count && clip!=null && clip.getItemCount()==count,"stream/clip count");\n                JSONArray observed=new JSONArray();long total=0;\n                for(int i=0;i<count;i++){\n                    JSONObject w=items.getJSONObject(i);Uri uri=uris.get(i);\n                    need(uri!=null && uri.equals(clip.getItemAt(i).getUri()) && "content".equals(uri.getScheme()) && (pkg+".exports").equals(uri.getAuthority()),"unexpected stream or clip");\n                    need(checkUriPermission(uri,Process.myPid(),Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)==PackageManager.PERMISSION_GRANTED && checkUriPermission(uri,Process.myPid(),Process.myUid(),Intent.FLAG_GRANT_WRITE_URI_PERMISSION)!=PackageManager.PERMISSION_GRANTED,"wrong actual grant");\n                    Uri sibling=uri.buildUpon().appendPath("unlisted-synthetic").build();\n                    need(checkUriPermission(sibling,Process.myPid(),Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)!=PackageManager.PERMISSION_GRANTED,"unexpected sibling grant");\n                    need(mime.equals(getContentResolver().getType(uri)),"provider MIME mismatch");String canonical=md?"PocketTodo-notes.zip":"application/pdf".equals(mime)?"PocketTodo-notes.pdf":String.format(Locale.ROOT,"page-%03d.png",i+1);\n                    need(canonical.equals(w.getString("name")),"bad independent name");long bytes=w.getLong("bytes");need(bytes>0&&bytes<=16777216-total,"invalid expected size");\n                    try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){\n                        need(c!=null&&c.moveToFirst()&&canonical.equals(c.getString(0))&&c.getLong(1)==bytes&&!c.moveToNext(),"provider name or size mismatch");}\n                    if(md){need(bytes<=65536&&uri.getEncodedPath().matches("/exports/export-[0-9A-Za-z_-]{1,80}/PocketTodo-notes\\\\.zip")&&uri.getEncodedFragment()==null&&uri.getEncodedQuery()==null,"exact Markdown stream");}\n                    ByteArrayOutputStream captured=md?new ByteArrayOutputStream():null;MessageDigest hash=MessageDigest.getInstance("SHA-256");long read=0;\n                    try(InputStream in=getContentResolver().openInputStream(uri)){need(in!=null,"receiver could not open stream");byte[] buf=new byte[16384];int n;while((n=in.read(buf))!=-1){need(n>0&&n<=bytes-read,"receiver length mismatch");hash.update(buf,0,n);if(captured!=null)captured.write(buf,0,n);read+=n;}}\n                    String sha=hex(hash.digest());need(read==bytes && sha.equals(w.getString("sha256")),"receiver byte identity mismatch");total+=read;\n                    if(md){out.put("markdown_archive",inspectMarkdown(captured.toByteArray(),e.getJSONObject("markdown_archive")));out.put("run_attempt",e.getString("run_attempt"));out.put("receiver_uid",Process.myUid());out.put("action",received.getAction());out.put("mime",received.getType());out.put("readonly_exact",true);}\n                    observed.put(new JSONObject().put("name",canonical).put("bytes",read).put("sha256",sha));\n                }\n                out.put("observed",observed);out.put("scope","SYNTHETIC_DISTINCT_UID_RECEIVER_NOT_REAL_APP_UX");out.put("status","PASS");ok=true;\n            } catch(Exception failure){try{out.put("status","FAIL");out.put("error",failure.getClass().getSimpleName()+": "+failure.getMessage());}catch(Exception ignored){}}\n            // Exclusive create; even on duplicate invocation the original first receipt survives.\n            // The host reads only after the independent checksum completion marker exists.\n            try {byte[] body=out.toString().getBytes(StandardCharsets.UTF_8);\n                Files.write(result,body,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);\n                String checksum=hex(MessageDigest.getInstance("SHA-256").digest(body));\n                Files.write(root.resolve("receipt.complete"),checksum.getBytes(StandardCharsets.US_ASCII),StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);\n            }catch(Exception publication){ok=false;}\n            final boolean success=ok;runOnUiThread(()->{setResult(success?RESULT_OK:RESULT_CANCELED);finish();});\n        },"read-export-probe").start();\n    }\n}\n'
+RECEIVER_JAVA = 'package com.supercubegame.pockettodo.exportprobe;\n\nimport android.app.Activity;\nimport android.content.ClipData;\nimport android.content.Intent;\nimport android.content.pm.PackageManager;\nimport android.database.Cursor;\nimport android.net.Uri;\nimport android.os.Bundle;\nimport android.os.Process;\nimport android.provider.OpenableColumns;\nimport org.json.JSONArray;\nimport org.json.JSONObject;\nimport java.io.*;\nimport java.nio.charset.StandardCharsets;\nimport java.nio.file.*;\nimport java.security.MessageDigest;\nimport java.util.*;\n\n/** Synthetic CI receiver only; never part of the production APK. Expected outputs are\n * seeded separately into this receiver\'s private directory by the fixture runner, not\n * provided in extras by the sender. Receipt contains metadata, not file contents. */\npublic final class ReceiverActivity extends Activity {\n    private static void need(boolean ok,String msg)throws IOException { if(!ok)throw new IOException(msg); }\n    private static String hex(byte[] data){StringBuilder s=new StringBuilder();for(byte b:data)s.append(String.format(Locale.ROOT,"%02x",b&255));return s.toString();}\n    private static String sum(byte[] b)throws Exception{return hex(MessageDigest.getInstance("SHA-256").digest(b));}\n    /** Decode ordinary paged image/png bytes and bind the decoded ARGB raster, not PNG encoding. */\n    private static String decodedPageFeature(byte[] body,int expectedWidth,int expectedHeight)throws Exception{\n        android.graphics.Bitmap pic=android.graphics.BitmapFactory.decodeByteArray(body,0,body.length);\n        need(pic!=null && pic.getWidth()==expectedWidth && pic.getHeight()==expectedHeight,"paged PNG geometry");\n        MessageDigest d=MessageDigest.getInstance("SHA-256");\n        d.update((byte)(expectedWidth>>>24));d.update((byte)(expectedWidth>>>16));d.update((byte)(expectedWidth>>>8));d.update((byte)expectedWidth);\n        d.update((byte)(expectedHeight>>>24));d.update((byte)(expectedHeight>>>16));d.update((byte)(expectedHeight>>>8));d.update((byte)expectedHeight);\n        int[] row=new int[expectedWidth];\n        try{for(int y=0;y<expectedHeight;y++){pic.getPixels(row,0,expectedWidth,0,y,expectedWidth,1);for(int x=0;x<expectedWidth;x++){int c=row[x];d.update((byte)(c>>>24));d.update((byte)(c>>>16));d.update((byte)(c>>>8));d.update((byte)c);}}}\n        finally{pic.recycle();}\n        return hex(d.digest());\n    }\n    /** This oracle is for the small public CI selection only. It is not present in the product APK. */\n    static JSONObject inspectMarkdown(byte[] body,JSONObject want)throws Exception{\n        need(body.length>0&&body.length<=65536,"unexpected CI ZIP budget");byte[][] values=new byte[2][];String[] names={"notes.md","assets/image-1.png"};\n        try(java.util.zip.ZipInputStream in=new java.util.zip.ZipInputStream(new ByteArrayInputStream(body))){\n            for(int i=0;i<names.length;i++){\n                java.util.zip.ZipEntry e=in.getNextEntry();need(e!=null&&!e.isDirectory()&&names[i].equals(e.getName()),"selected member order");\n                ByteArrayOutputStream w=new ByteArrayOutputStream();byte[] buf=new byte[2048];int n;while((n=in.read(buf))!=-1){need(n>0&&n<=65536-w.size(),"CI member exceeded budget");w.write(buf,0,n);}in.closeEntry();values[i]=w.toByteArray();\n            }need(in.getNextEntry()==null,"extra CI member");\n        }\n        String md=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(values[0])).toString();String ref="![Image](assets/image-1.png)";\n        int refs=md.split(java.util.regex.Pattern.quote(ref),-1).length-1;need(refs==2&&!md.contains("PRIVATE_NOTE_SECRET")&&!md.contains("UNSELECTED_ORIGINAL_SECRET"),"wrong referenced selection");\n        android.graphics.Bitmap pic=android.graphics.BitmapFactory.decodeByteArray(values[1],0,values[1].length);\n        need(pic!=null,"invalid received PNG");int w,h;byte[] rgba=new byte[48];try{\n            w=pic.getWidth();h=pic.getHeight();need(w==4&&h==3,"wrong derivative geometry");int[] pixels=new int[12];pic.getPixels(pixels,0,4,0,0,4,3);\n            for(int i=0;i<pixels.length;i++){int c=pixels[i];rgba[4*i]=(byte)(c>>>16);rgba[4*i+1]=(byte)(c>>>8);rgba[4*i+2]=(byte)c;rgba[4*i+3]=(byte)(c>>>24);}\n        }finally{pic.recycle();}\n        JSONObject seen=new JSONObject().put("members",new JSONArray().put(names[0]).put(names[1])).put("markdown_bytes",values[0].length).put("markdown_sha256",sum(values[0])).put("asset_sha256",sum(values[1])).put("pixel_sha256",sum(rgba)).put("width",w).put("height",h).put("references",refs);\n        for(String k:new String[]{"markdown_sha256","asset_sha256","pixel_sha256"})need(seen.getString(k).equals(want.getString(k)),"independent "+k);\n        for(String k:new String[]{"markdown_bytes","width","height","references"})need(seen.getInt(k)==want.getInt(k),"independent "+k);\n        need(seen.getJSONArray("members").toString().equals(want.getJSONArray("members").toString()),"independent members");return seen;\n    }\n    @Override public void onCreate(Bundle saved){super.onCreate(saved);\n        final Intent received=getIntent();final Path root=getFilesDir().toPath(), result=root.resolve("receipt.json");\n        new Thread(()->{JSONObject out=new JSONObject();boolean ok=false;\n            try {\n                need(!Files.exists(result),"old receipt");Path ready=root.resolve("expected.json");\n                need(Files.isRegularFile(ready) && Files.size(ready)>0 && Files.size(ready)<65536,"missing bounded receiver-side expectation");\n                JSONObject e=new JSONObject(new String(Files.readAllBytes(ready),StandardCharsets.UTF_8));\n                String pkg=e.getString("sender"), mime=e.getString("mime"),nonce=e.getString("nonce");\n                need(e.getInt("api")==android.os.Build.VERSION.SDK_INT && nonce.matches("[0-9a-f]{32}") && e.getString("source").matches("[0-9a-f]{40}") && e.getString("run").matches("[0-9]+"),"wrong acceptance identity");\n                out.put("source",e.getString("source"));out.put("run",e.getString("run"));out.put("nonce",nonce);out.put("api",android.os.Build.VERSION.SDK_INT);\n                out.put("run_attempt",e.getString("run_attempt"));out.put("receiver_uid",Process.myUid());\n                // The fixture runner records the sender UID independently when seeding expected.json.\n                need(Process.myUid()!=e.getInt("sender_uid"),"receiver must have a different UID");\n                boolean md="application/zip".equals(mime);need((md||"application/pdf".equals(mime)||"image/png".equals(mime)) && mime.equals(received.getType()),"wrong MIME");\n                JSONArray items=e.getJSONArray("files");int count=items.length();need(count>=1&&count<=64&&((!md&&!"application/pdf".equals(mime))||count==1),"invalid count");\n                boolean single=count==1;need((single?Intent.ACTION_SEND:Intent.ACTION_SEND_MULTIPLE).equals(received.getAction()),"wrong action");\n                int flags=received.getFlags();need((flags&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0 && (flags&(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION))==0,"not a temporary exact read grant");\n                List<Uri> uris=single?Collections.singletonList((Uri)received.getParcelableExtra(Intent.EXTRA_STREAM)):received.getParcelableArrayListExtra(Intent.EXTRA_STREAM);\n                ClipData clip=received.getClipData();need(uris!=null && uris.size()==count && clip!=null && clip.getItemCount()==count,"stream/clip count");\n                JSONArray observed=new JSONArray();long total=0;\n                for(int i=0;i<count;i++){\n                    JSONObject w=items.getJSONObject(i);Uri uri=uris.get(i);\n                    need(uri!=null && uri.equals(clip.getItemAt(i).getUri()) && "content".equals(uri.getScheme()) && (pkg+".exports").equals(uri.getAuthority()),"unexpected stream or clip");\n                    need(checkUriPermission(uri,Process.myPid(),Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)==PackageManager.PERMISSION_GRANTED && checkUriPermission(uri,Process.myPid(),Process.myUid(),Intent.FLAG_GRANT_WRITE_URI_PERMISSION)!=PackageManager.PERMISSION_GRANTED,"wrong actual grant");\n                    Uri sibling=uri.buildUpon().appendPath("unlisted-synthetic").build();\n                    need(checkUriPermission(sibling,Process.myPid(),Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)!=PackageManager.PERMISSION_GRANTED,"unexpected sibling grant");\n                    need(mime.equals(getContentResolver().getType(uri)),"provider MIME mismatch");String canonical=md?"PocketTodo-notes.zip":"application/pdf".equals(mime)?"PocketTodo-notes.pdf":String.format(Locale.ROOT,"page-%03d.png",i+1);\n                    need(canonical.equals(w.getString("name")),"bad independent name");long bytes=w.getLong("bytes");need(bytes>0&&bytes<=16777216-total,"invalid expected size");\n                    try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){\n                        need(c!=null&&c.moveToFirst()&&canonical.equals(c.getString(0))&&c.getLong(1)==bytes&&!c.moveToNext(),"provider name or size mismatch");}\n                    if(md){need(bytes<=65536&&uri.getEncodedPath().matches("/exports/export-[0-9A-Za-z_-]{1,80}/PocketTodo-notes\\\\.zip")&&uri.getEncodedFragment()==null&&uri.getEncodedQuery()==null,"exact Markdown stream");}\n                    boolean pagedPng="image/png".equals(mime);\n                    ByteArrayOutputStream captured=(md||pagedPng)?new ByteArrayOutputStream():null;MessageDigest hash=MessageDigest.getInstance("SHA-256");long read=0;\n                    try(InputStream in=getContentResolver().openInputStream(uri)){need(in!=null,"receiver could not open stream");byte[] buf=new byte[16384];int n;while((n=in.read(buf))!=-1){need(n>0&&n<=bytes-read,"receiver length mismatch");hash.update(buf,0,n);if(captured!=null)captured.write(buf,0,n);read+=n;}}\n                    String sha=hex(hash.digest());need(read==bytes && sha.equals(w.getString("sha256")),"receiver byte identity mismatch");total+=read;\n                    JSONObject observedPage=new JSONObject().put("name",canonical).put("bytes",read).put("sha256",sha);\n                    if(pagedPng){\n                        int expectedWidth=w.getInt("width"),expectedHeight=w.getInt("height");\n                        need(expectedWidth==595&&expectedHeight==842,"independent paged PNG geometry expectation");\n                        String pixels=decodedPageFeature(captured.toByteArray(),expectedWidth,expectedHeight);\n                        need(pixels.equals(w.getString("pixel_sha256")),"receiver decoded PNG pixel feature mismatch");\n                        observedPage.put("width",expectedWidth).put("height",expectedHeight).put("pixel_sha256",pixels);\n                    }\n                    if(md){out.put("markdown_archive",inspectMarkdown(captured.toByteArray(),e.getJSONObject("markdown_archive")));out.put("run_attempt",e.getString("run_attempt"));out.put("receiver_uid",Process.myUid());out.put("action",received.getAction());out.put("mime",received.getType());out.put("readonly_exact",true);}\n                    observed.put(observedPage);\n                }\n                out.put("observed",observed);out.put("scope","SYNTHETIC_DISTINCT_UID_RECEIVER_NOT_REAL_APP_UX");out.put("status","PASS");ok=true;\n            } catch(Exception failure){try{out.put("status","FAIL");out.put("error",failure.getClass().getSimpleName()+": "+failure.getMessage());}catch(Exception ignored){}}\n            // Exclusive create; even on duplicate invocation the original first receipt survives.\n            // The host reads only after the independent checksum completion marker exists.\n            try {byte[] body=out.toString().getBytes(StandardCharsets.UTF_8);\n                Files.write(result,body,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);\n                String checksum=hex(MessageDigest.getInstance("SHA-256").digest(body));\n                Files.write(root.resolve("receipt.complete"),checksum.getBytes(StandardCharsets.US_ASCII),StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);\n            }catch(Exception publication){ok=false;}\n            final boolean success=ok;runOnUiThread(()->{setResult(success?RESULT_OK:RESULT_CANCELED);finish();});\n        },"read-export-probe").start();\n    }\n}\n'
 RECEIVER_MANIFEST = '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.supercubegame.pockettodo.exportprobe">\n  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />\n  <application android:label="PocketTodo CI Receiver" android:allowBackup="false" android:debuggable="true">\n    <activity android:name=".ReceiverActivity" android:exported="true">\n      <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="application/pdf"/><data android:mimeType="application/zip"/><data android:mimeType="image/png"/></intent-filter>\n      <intent-filter><action android:name="android.intent.action.SEND_MULTIPLE"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="image/png"/></intent-filter>\n    </activity>\n  </application>\n</manifest>\n'
 
 def publish_receiver_ack(marker,write_verified,rename):
@@ -1352,6 +1355,14 @@ def receiver_bound(raw,digest,e,sender_uid,receiver_uid):
     assert all(r.get(k)==e[k] for k in ('nonce','source','run','api','run_attempt')) and r.get('observed')==e['files'],r
     assert type(sender_uid) is int and type(receiver_uid) is int and sender_uid>=10000 and receiver_uid>=10000 and receiver_uid!=sender_uid
     assert r.get('receiver_uid')==receiver_uid and e['sender_uid']==sender_uid
+    if e.get('mime')=='image/png':
+        assert 1 <= len(e['files']) <= 64
+        assert len(r.get('observed',[]))==len(e['files'])
+        for expected,observed in zip(e['files'],r['observed']):
+            assert expected['name'].startswith('page-') and expected['name'].endswith('.png')
+            assert expected['width']==595 and expected['height']==842
+            assert observed['width']==595 and observed['height']==842
+            assert observed['pixel_sha256']==expected['pixel_sha256']
     return r
 
 def single_receiver_wait_selftest():
@@ -1381,6 +1392,161 @@ def single_receiver_wait_selftest():
     denied(lambda:check(expected),AssertionError);denied(lambda:check(r,b'1'*64),ValueError)
     print('SINGLE_RECEIVER_WAIT host command, timeout, child exit, marker and identity controls; no Android acceptance',flush=True)
 
+def _png_chunk(kind,body):
+    return (struct.pack(">I",len(body))+kind+body+
+            struct.pack(">I",zlib.crc32(kind+body)&0xffffffff))
+
+def _deterministic_paged_png(page,width=595,height=842,mutate_pixel=False):
+    """Self-contained 8-bit RGBA PNG; fixture bytes are not expected Android output."""
+    rows=[]
+    for y in range(height):
+        row=bytearray([0])
+        for x in range(width):
+            red=(page*53+x*7+y*3)&255
+            if mutate_pixel and x==0 and y==0:red^=1
+            row.extend((red,(page*17+(x//16)*11+(y//19)*7)&255,
+                        (page*29+x//31+y//23)&255,255))
+        rows.append(bytes(row))
+    raw=b''.join(rows)
+    ihdr=struct.pack(">IIBBBBB",width,height,8,6,0,0,0)
+    return (b'\x89PNG\r\n\x1a\n'+_png_chunk(b'IHDR',ihdr)+
+            _png_chunk(b'IDAT',zlib.compress(raw,6))+_png_chunk(b'IEND',b''))
+
+def _decoded_png_feature(raw):
+    """Independent stdlib PNG decoder for the expected ARGB feature."""
+    assert raw.startswith(b'\x89PNG\r\n\x1a\n')
+    pos=8;idat=[];width=height=depth=ctype=interlace=None
+    while pos<len(raw):
+        n=struct.unpack(">I",raw[pos:pos+4])[0];kind=raw[pos+4:pos+8];body=raw[pos+8:pos+8+n];crc=struct.unpack(">I",raw[pos+8+n:pos+12+n])[0]
+        assert zlib.crc32(kind+body)&0xffffffff==crc
+        pos+=12+n
+        if kind==b'IHDR': width,height,depth,ctype,comp,flt,interlace=struct.unpack(">IIBBBBB",body);assert comp==flt==0
+        elif kind==b'IDAT': idat.append(body)
+        elif kind==b'IEND': break
+    assert (width,height,depth,ctype,interlace)==(width,height,8,6,0)
+    raw_rows=zlib.decompress(b''.join(idat));stride=width*4;assert len(raw_rows)==height*(stride+1)
+    rows=[];at=0;previous=bytearray(stride)
+    for _ in range(height):
+        f=raw_rows[at];at+=1;src=raw_rows[at:at+stride];at+=stride;row=bytearray(stride)
+        for i,v in enumerate(src):
+            left=row[i-4] if i>=4 else 0;up=previous[i];upleft=previous[i-4] if i>=4 else 0
+            if f==0:q=v
+            elif f==1:q=(v+left)&255
+            elif f==2:q=(v+up)&255
+            elif f==3:q=(v+((left+up)//2))&255
+            elif f==4:
+                p=left+up-upleft;pa=abs(p-left);pb=abs(p-up);pc=abs(p-upleft);pr=left if pa<=pb and pa<=pc else up if pb<=pc else upleft;q=(v+pr)&255
+            else:raise AssertionError('unsupported PNG filter')
+            row[i]=q
+        rows.append(row);previous=row
+    argb=bytearray()
+    for row in rows:
+        for i in range(0,len(row),4):argb.extend((row[i+3],row[i],row[i+1],row[i+2]))
+    return {'width':width,'height':height,'pixel_sha256':hashlib.sha256(struct.pack('>II',width,height)+argb).hexdigest()}
+
+def _extract_java_method(source,name):
+    start=source.index(name);brace=source.index('{',start);depth=0
+    for i in range(brace,len(source)):
+        if source[i]=='{':depth+=1
+        elif source[i]=='}':
+            depth-=1
+            if depth==0:return source[start:i+1]
+    raise AssertionError('unclosed Java helper')
+
+def paged_png_java_imageio_selftest(raws,expected):
+    """Run the receiver's actual Java feature helper with ImageIO-backed Bitmap doubles."""
+    import tempfile
+    method=_extract_java_method(RECEIVER_JAVA,'private static String decodedPageFeature')
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td);src=root/'src';out=root/'classes';out.mkdir();
+        (src/'android/graphics').mkdir(parents=True)
+        (src/'android/graphics/Bitmap.java').write_text("""package android.graphics;
+import java.awt.image.BufferedImage;
+public final class Bitmap { private final BufferedImage image; Bitmap(BufferedImage i){image=i;} public int getWidth(){return image.getWidth();} public int getHeight(){return image.getHeight();} public void getPixels(int[] dst,int offset,int stride,int x,int y,int width,int height){image.getRGB(x,y,width,height,dst,offset,stride);} public void recycle(){} }
+""")
+        (src/'android/graphics/BitmapFactory.java').write_text("""package android.graphics;
+import java.awt.image.BufferedImage; import java.io.*; import javax.imageio.ImageIO;
+public final class BitmapFactory { public static Bitmap decodeByteArray(byte[] body,int off,int len){try{BufferedImage i=ImageIO.read(new ByteArrayInputStream(body,off,len));return i==null?null:new Bitmap(i);}catch(IOException e){return null;}} }
+""")
+        host="""import java.io.*; import java.nio.file.*; import java.security.*;
+public final class PngFeatureHost {
+ private static void need(boolean ok,String s)throws IOException{if(!ok)throw new IOException(s);}
+ private static String hex(byte[] b){StringBuilder s=new StringBuilder();for(byte x:b)s.append(String.format(\"%%02x\",x&255));return s.toString();}
+ %s
+ public static void main(String[] a)throws Exception{for(String p:a)System.out.println(decodedPageFeature(Files.readAllBytes(Path.of(p)),595,842));}
+}
+"""%method
+        hf=src/'PngFeatureHost.java';hf.write_text(host)
+        files=[str(x) for x in src.rglob('*.java')]
+        javac=['javac'] if shutil.which('javac') else ['java','-m','jdk.compiler/com.sun.tools.javac.Main']
+        subprocess.run([*javac,'-encoding','UTF-8','-d',str(out),*files],check=True,timeout=40)
+        paths=[]
+        for i,raw in enumerate(raws):p=root/f'page-{i+1}.png';p.write_bytes(raw);paths.append(str(p))
+        run=subprocess.run(['java','-Djava.awt.headless=true','-cp',str(out),'PngFeatureHost',*paths],text=True,capture_output=True,timeout=30)
+        assert run.returncode==0,run.stderr
+        actual=run.stdout.splitlines();assert actual==[x['pixel_sha256'] for x in expected],(actual,expected)
+    return actual
+
+def paged_png_feature_host_selftest():
+    """Portable deterministic pages; official #806 samples remain optional cross-check data."""
+    raws=[_deterministic_paged_png(i) for i in (1,2,3)]
+    expected=[_decoded_png_feature(x) for x in raws]
+    assert len([raws[0]])==1 and len(raws)==3, 'picture.zip must be one page and paged.zip three pages'
+    assert all((x['width'],x['height'])==(595,842) for x in expected)
+    assert len({x['pixel_sha256'] for x in expected})==3
+    assert len(set(paged_png_java_imageio_selftest(raws,expected)))==3
+    bad_geometry=_deterministic_paged_png(1,594,842)
+    assert _decoded_png_feature(bad_geometry)['width']==594
+    changed=bytearray(raws[0]);changed[-20]^=1
+    assert hashlib.sha256(changed).hexdigest()!=hashlib.sha256(raws[0]).hexdigest()
+    altered=_decoded_png_feature(_deterministic_paged_png(1));altered['pixel_sha256']='0'*64
+    assert altered['pixel_sha256']!=expected[0]['pixel_sha256']
+    png_receiver_bound_selftest(expected,raws)
+    print('PAGED_PNG_FEATURE_HOST fixture=deterministic_stdlib java_imageio=PASS picture_pages=1 paged_pages=3 geometry=595x842 unique=3 negative=5 receiver_bound=PASS NOT_DEVICE',flush=True)
+
+def png_receiver_bound_selftest(expected,raws):
+    files=[]
+    for i,(exp,raw) in enumerate(zip(expected,raws),1):
+        files.append(dict(name=f'page-{i:03d}.png',bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest(),**exp))
+    e=dict(nonce='a'*32,source='b'*40,run='123',run_attempt='1',api=34,sender_uid=10001,mime='image/png',files=files)
+    good=dict((k,e[k]) for k in ('nonce','source','run','run_attempt','api'));good.update(status='PASS',scope='SYNTHETIC_DISTINCT_UID_RECEIVER_NOT_REAL_APP_UX',receiver_uid=10002,observed=files)
+    def check(r):
+        body=json.dumps(r,sort_keys=True).encode();return receiver_bound(body,hashlib.sha256(body).hexdigest().encode(),e,10001,10002)
+    assert check(good)['observed']==files
+    bads=[]
+    swap=dict(good);swap['observed']=[files[1],files[0],files[2]];bads.append(('wrong_page',swap))
+    one=json.loads(json.dumps(good))
+    mutated=_deterministic_paged_png(1,mutate_pixel=True);mutated_feature=_decoded_png_feature(mutated)
+    one['observed'][0].update(bytes=len(mutated),sha256=hashlib.sha256(mutated).hexdigest(),pixel_sha256=mutated_feature['pixel_sha256'])
+    bads.append(('single_pixel',one))
+    geom=json.loads(json.dumps(good));geom['observed'][1]['width']=594;bads.append(('wrong_geometry',geom))
+    nonce=json.loads(json.dumps(good));nonce['nonce']='c'*32;bads.append(('cross_nonce',nonce))
+    denied=[]
+    for label,bad in bads:
+        try:check(bad)
+        except (AssertionError,ValueError):denied.append(label)
+        else:raise AssertionError('receiver_bound accepted '+label)
+    assert denied==['wrong_page','single_pixel','wrong_geometry','cross_nonce']
+
+def build_receiver_manifest(*,source,run,run_attempt,api,nonce,sender,sender_uid,receiver_uid,mime,files,**extra):
+    """Build the receiver-private manifest from sender/receiver runtime identity.
+
+    The caller obtains sender_uid and receiver_uid independently with run-as. The
+    receipt later obtains receiver_uid from Process.myUid(). No observed receipt
+    fields are used to populate this manifest.
+    """
+    if not isinstance(sender_uid,int) or not isinstance(receiver_uid,int) or sender_uid==receiver_uid:
+        raise AssertionError("manifest requires distinct runtime UIDs")
+    if not re.fullmatch(r"[0-9a-f]{40}",source) or not re.fullmatch(r"[0-9]+",run) or not re.fullmatch(r"[0-9]+",run_attempt) or not re.fullmatch(r"[0-9a-f]{32}",nonce):
+        raise AssertionError("manifest identity shape")
+    if api not in (26,34) or not isinstance(files,list) or not files:
+        raise AssertionError("manifest scope")
+    out=dict(source=source,run=run,run_attempt=run_attempt,api=api,nonce=nonce,
+             sender=sender,sender_uid=sender_uid,receiver_uid=receiver_uid,mime=mime,
+             files=json.loads(json.dumps(files)))
+    out.update(json.loads(json.dumps(extra)))
+    return out
+
 def test_receiver_cases(folder,prefix,gate,work,root,args,component,cache):
     """Only the generated receiver on a disposable emulator. No user media, implicit recipient or phone."""
     import secrets,time,io
@@ -1398,7 +1564,7 @@ def test_receiver_cases(folder,prefix,gate,work,root,args,component,cache):
         cmd='run-as '+shlex.quote(p)+' sh -c '+shlex.quote('umask 077; cat > '+shlex.quote(path));subprocess.run([*prefix,'shell',cmd],input=raw,check=True,timeout=20)
         assert read(p,path)==raw
     def read(p,path):return subprocess.check_output([*prefix,'exec-out','run-as',p,'cat',path],timeout=20)
-    receipts=[];markdown=None;shell('run-as',pkg,'mkdir','-p','files')
+    receipts=[];expectations=[];all_manifests=[];markdown=None;shell('run-as',pkg,'mkdir','-p','files')
     for filename in ('paged.pdf','picture.zip','paged.zip','share.zip'):
         raw=(folder/filename).read_bytes(); pdf=filename.endswith('.pdf'); nonce=secrets.token_hex(16)
         md=filename=='share.zip'
@@ -1408,9 +1574,21 @@ def test_receiver_cases(folder,prefix,gate,work,root,args,component,cache):
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
                 names=z.namelist();assert names==['pages/page-%03d.png'%i for i in range(1,1+len(names))];parts=[(n.split('/')[1],z.read(n)) for n in names]
         assert len(parts)==(3 if filename=='paged.zip' else 1)
-        e={'nonce':nonce,'source':os.environ['GITHUB_SHA'],'run':os.environ['GITHUB_RUN_ID'],'api':gate.API,'sender':gate.PKG,'sender_uid':sender_uid,'mime':'application/zip' if md else 'application/pdf' if pdf else 'image/png','files':[dict(name=n,bytes=len(v),sha256=hashlib.sha256(v).hexdigest()) for n,v in parts]}
+        files=[]
+        for n,v in parts:
+            entry=dict(name=n,bytes=len(v),sha256=hashlib.sha256(v).hexdigest())
+            if not md and not pdf:
+                entry.update(_decoded_png_feature(v))
+            files.append(entry)
+        if not md and not pdf:
+            assert len(parts)==(3 if filename=='paged.zip' else 1)
+            assert all((_decoded_png_feature(v)['width'],_decoded_png_feature(v)['height'])==(595,842) for _,v in parts)
+            assert len({x['pixel_sha256'] for x in files})==len(files)
+        e=build_receiver_manifest(source=os.environ['GITHUB_SHA'],run=os.environ['GITHUB_RUN_ID'],run_attempt=os.environ['GITHUB_RUN_ATTEMPT'],api=gate.API,nonce=nonce,sender=gate.PKG,sender_uid=sender_uid,receiver_uid=receiver_uid,mime='application/zip' if md else 'application/pdf' if pdf else 'image/png',files=files)
         e['run_attempt']=os.environ['GITHUB_RUN_ATTEMPT']
-        if md:e.update(markdown_archive=markdown_probe_expected(raw,(folder/'share-derived.png').read_bytes()))
+        if md: e['markdown_archive']=markdown_probe_expected(raw,(folder/'share-derived.png').read_bytes())
+        all_manifests.append(json.loads(json.dumps(e)))
+        if not md: expectations.append(json.loads(json.dumps(e)))
         for n in ('receipt.complete','receipt.json'):
             shell('run-as',pkg,'rm','-f','files/'+n)
         seed(pkg,'files/expected.json',json.dumps(e).encode());marker=cache+'/ack-'+nonce
@@ -1434,13 +1612,15 @@ def test_receiver_cases(folder,prefix,gate,work,root,args,component,cache):
                     assert output.count('MARKDOWN_GUARDS '+nonce+' unchecked_cancel_stale_no_chooser')==1
                     markdown.update(preview_guards='UNCHECKED_CANCEL_STALE_NO_CHOOSER',completion='SENDER_ACK_EXACT_AND_TERMINAL_INSTRUMENTATION')
                     Path('markdown-system-send.json').write_text(json.dumps(markdown,indent=2)+'\n');print('MARKDOWN_RECEIVER_BYTES_VERIFIED '+json.dumps(markdown),flush=True)
-                else:receipts.append(dict(r,sender_uid=sender_uid,receiver_uid=receiver_uid))
+                else:
+                    receipts.append(dict(r,sender_uid=sender_uid,receiver_uid=receiver_uid,source=e['source'],run=e['run'],run_attempt=e['run_attempt'],api=e['api'],nonce=e['nonce']))
             finally:
                 if proc.poll() is None:proc.kill();proc.wait()
                 out.seek(0);output=out.read()[-4000:].decode(errors='replace');print('RECEIVER_INSTRUMENTATION',filename,output,flush=True)
                 note_pdf_miss(output,filename,prefix,gate.API,gate.PKG,pkg)
-    assert len(receipts)==3 and markdown is not None
-    return receipts,markdown
+    assert len(receipts)==3 and len(expectations)==3 and markdown is not None
+    external_receiver_report(receipts,expectations,dict(source=os.environ["GITHUB_SHA"],run=os.environ["GITHUB_RUN_ID"],run_attempt=os.environ["GITHUB_RUN_ATTEMPT"],api=gate.API))
+    return receipts,markdown,expectations,all_manifests
 
 
 def instrumentation(folder,prefix,gate):
@@ -1514,7 +1694,7 @@ def instrumentation(folder,prefix,gate):
             data=subprocess.check_output([*prefix,"exec-out","run-as",gate.PKG,"cat",cache+"/unmarked.pdf"],timeout=30)
             assert 0<len(data)<=16777216
             (folder/"unmarked.pdf").write_bytes(data)
-            receiver_receipts,markdown_receipt=test_receiver_cases(folder,prefix,gate,work,root,args,component,cache)
+            receiver_receipts,markdown_receipt,receiver_expectations,all_receiver_manifests=test_receiver_cases(folder,prefix,gate,work,root,args,component,cache)
             assert installed_app()==before
         finally:
             assert backup.read_bytes()==saved
@@ -1522,7 +1702,7 @@ def instrumentation(folder,prefix,gate):
             test.write_bytes(saved)
             require_registration(prefix[0],gate,"paged-restored","V12DeviceTest")
             assert app.read_bytes()==before and test.read_bytes()==saved
-    return labels,{"runtime":"TARGET_APP_INSTRUMENTATION","diagnostic_failure_rejected":True,"external_receiver":receiver_receipts,"markdown_system_send":markdown_receipt,
+    return labels,{"runtime":"TARGET_APP_INSTRUMENTATION","diagnostic_failure_rejected":True,"external_receiver":receiver_receipts,"external_receiver_expected":receiver_expectations,"receiver_manifests":all_receiver_manifests,"markdown_system_send":markdown_receipt,
                    "product_apk_sha256":hashlib.sha256(before).hexdigest(),
                    "product_apk_bytes":len(before),
                    "installed_product_readback":"EXACT_BEFORE_AND_AFTER",
@@ -1763,9 +1943,93 @@ def markdown_wire_selftest():
         drive=root/'drive';drive.mkdir();v=subprocess.run(['java','-Djava.awt.headless=true','-cp',str(out),'com.supercubegame.pockettodo.MarkdownWireHost',str(drive)],text=True,capture_output=True,timeout=25)
         labels=re.findall(r'^MD_HOST (.+)$',v.stdout,re.M);assert v.returncode==0 and len(labels)==len(set(labels)) and len(labels)==72 and v.stdout.splitlines()[-1]=='MD_HOST_OK '+str(len(labels))+' SYNTHETIC_FS_AND_ANDROID_DOUBLES_NOT_DEVICE',(v.stdout[-1400:],v.stderr[-1100:]);print(v.stdout.splitlines()[-1],flush=True)
 
+def external_receiver_report(value, expected, context):
+    """Bind the one existing receiver's receipt to an independently prepared manifest.
+
+    `expected` is made from the paged fixture bytes before sending; it must never be
+    copied from `value['observed']`. This is a report gate only: it creates no APK,
+    receiver, Intent, chooser action, or device side effect.
+    """
+    required_context=("source","run","run_attempt","api")
+    if not isinstance(context,dict) or any(k not in context for k in required_context):
+        raise AssertionError("external receiver requires caller identity context")
+    if not re.fullmatch(r"[0-9a-f]{40}",str(context["source"])) or not re.fullmatch(r"[0-9]+",str(context["run"])) or not re.fullmatch(r"[0-9]+",str(context["run_attempt"])) or context["api"] not in (26,34):
+        raise AssertionError("invalid caller identity context")
+    if not isinstance(value,list) or len(value)!=3 or not isinstance(expected,list) or len(expected)!=3:
+        raise AssertionError("external receiver requires PDF, one-page PNG, three PNG and three expectations")
+    value_nonces=[x.get("nonce") for x in value]; expected_nonces=[x.get("nonce") for x in expected]
+    if len(set(value_nonces))!=3 or len(set(expected_nonces))!=3 or value_nonces!=expected_nonces or any(not re.fullmatch(r"[0-9a-f]{32}",str(x)) for x in value_nonces+expected_nonces):
+        raise AssertionError("external receiver nonces must be three distinct valid values")
+    names=[[o.get("name") for o in x.get("observed",[])] for x in value]
+    if names != [["PocketTodo-notes.pdf"],["page-001.png"],["page-001.png","page-002.png","page-003.png"]]:
+        raise AssertionError("external receiver case/order/name")
+    for receipt,manifest in zip(value,expected):
+        for key in ("source","run","run_attempt","api"):
+            if receipt.get(key)!=context[key] or manifest.get(key)!=context[key] or receipt.get(key)!=manifest.get(key):
+                raise AssertionError("receiver caller identity differs: "+key)
+        for key in ("nonce","sender_uid","receiver_uid"):
+            if receipt.get(key)!=manifest.get(key):
+                raise AssertionError("receiver identity differs: "+key)
+        if receipt.get("status")!="PASS" or receipt.get("scope")!="SYNTHETIC_DISTINCT_UID_RECEIVER_NOT_REAL_APP_UX":
+            raise AssertionError("external receiver status/scope")
+        if type(receipt.get("sender_uid")) is not int or type(receipt.get("receiver_uid")) is not int or receipt["sender_uid"]==receipt["receiver_uid"]:
+            raise AssertionError("external receiver UID identity")
+        want=manifest.get("files"); got=receipt.get("observed")
+        if not isinstance(want,list) or not isinstance(got,list) or len(want)!=len(got):
+            raise AssertionError("receiver file count differs from independent manifest")
+        for w,o in zip(want,got):
+            for key in ("name","bytes","sha256"):
+                if o.get(key)!=w.get(key): raise AssertionError("receiver raw summary differs: "+key)
+            if w["name"].endswith(".png"):
+                for key in ("width","height","pixel_sha256"):
+                    if o.get(key)!=w.get(key): raise AssertionError("receiver decoded pixel summary differs: "+key)
+    pages=value[2]["observed"]
+    if any(o.get("width")!=595 or o.get("height")!=842 for o in pages):
+        raise AssertionError("three-page geometry")
+    if len({o["pixel_sha256"] for o in pages})!=3:
+        raise AssertionError("three-page decoded rasters not independently distinct")
+    return {"cases":3,"three_page_names":[o["name"] for o in pages],"decoded_geometry":"595x842","independent_pixel_features":3,"bound_to_manifest":True}
+
+def external_receiver_report_selftest():
+    """Use actual 595x842 PNG bytes and decoded features, not stand-in hashes."""
+    import io
+    from PIL import Image
+    raws=[_deterministic_paged_png(i) for i in (1,2,3)]
+    changed=Image.open(io.BytesIO(raws[1])).convert("RGBA")
+    r,g,b,a=changed.getpixel((123,456));changed.putpixel((123,456),((r+1)%256,g,b,a));buf=io.BytesIO();changed.save(buf,"PNG");raws[1]=buf.getvalue()
+    files=[]
+    for i,raw in enumerate(raws,1):files.append(dict(name=f"page-{i:03d}.png",bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest(),**_decoded_png_feature(raw)))
+    ident=dict(source="a"*40,run="123",run_attempt="1",api=34,nonce="b"*32,sender="pkg",sender_uid=10001,receiver_uid=10002)
+    pdfraw=b"pdfdata"; expected=[dict(ident,nonce="b"*31+"1",mime="application/pdf",files=[dict(name="PocketTodo-notes.pdf",bytes=len(pdfraw),sha256=hashlib.sha256(pdfraw).hexdigest())]),dict(ident,nonce="b"*31+"2",mime="image/png",files=[files[0]]),dict(ident,nonce="b"*31+"3",mime="image/png",files=files)]
+    receipts=[dict(e,status="PASS",scope="SYNTHETIC_DISTINCT_UID_RECEIVER_NOT_REAL_APP_UX",observed=json.loads(json.dumps(e["files"]))) for e in expected]
+    external_receiver_report(receipts,expected,dict(source=ident["source"],run=ident["run"],run_attempt=ident["run_attempt"],api=ident["api"]))
+    bad=[]
+    x=json.loads(json.dumps(receipts));x[2]["observed"][1],x[2]["observed"][2]=x[2]["observed"][2],x[2]["observed"][1];bad.append("swapped_page_summaries")
+    x=json.loads(json.dumps(receipts));mut=Image.open(io.BytesIO(raws[1])).convert("RGBA");rr,gg,bb,aa=mut.getpixel((123,456));mut.putpixel((123,456),((rr+1)%256,gg,bb,aa));b2=io.BytesIO();mut.save(b2,"PNG");r2=b2.getvalue();x[2]["observed"][1].update(bytes=len(r2),sha256=hashlib.sha256(r2).hexdigest(),**_decoded_png_feature(r2));bad.append("second_page_one_pixel_delta")
+    x=json.loads(json.dumps(receipts));x[2]["observed"][2]["pixel_sha256"]="f"*64;bad.append("same_dimensions_new_summary")
+    x=json.loads(json.dumps(receipts));x[2]["nonce"]="c"*32;bad.append("mixed_nonce")
+    x=json.loads(json.dumps(receipts));x[2]["run"]="124";bad.append("mixed_run")
+    x=json.loads(json.dumps(receipts));x[2]["observed"]=x[2]["observed"][:2];bad.append("missing_page")
+    variants=[receipts]
+    for label in bad:
+        x=json.loads(json.dumps(receipts))
+        if label=="swapped_page_summaries":x[2]["observed"][1],x[2]["observed"][2]=x[2]["observed"][2],x[2]["observed"][1]
+        elif label=="second_page_one_pixel_delta":x[2]["observed"][1]["sha256"]="0"*64;x[2]["observed"][1]["pixel_sha256"]="0"*64
+        elif label=="same_dimensions_new_summary":x[2]["observed"][2]["pixel_sha256"]="f"*64
+        elif label=="mixed_nonce":x[2]["nonce"]="c"*32
+        elif label=="mixed_run":x[2]["run"]="124"
+        elif label=="missing_page":x[2]["observed"]=x[2]["observed"][:2]
+        try:external_receiver_report(x,expected,dict(source=ident["source"],run=ident["run"],run_attempt=ident["run_attempt"],api=ident["api"]))
+        except AssertionError:continue
+        raise AssertionError("invalid receiver report accepted "+label)
+    return bad
+
+
 def selftest():
+    external_receiver_report_selftest()
     single_receiver_wait_selftest()
     markdown_receiver_selftest()
+    paged_png_feature_host_selftest()
     markdown_wire_selftest()
     consent_copy_selftest()
     chooser_tile_selftest()

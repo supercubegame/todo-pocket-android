@@ -3077,7 +3077,7 @@ def verify_calendar_batch_device(adb):
     assert actual==['CALENDAR_BATCH_NATIVE '+label+' PASS' for label in expected]+terminal and not re.search(r'DEVICE_DATABASE_FAILED|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|AssertionError:',out),'calendar native phase not accepted; see device-calendar-batch.txt'
 
 
-SEARCH_LABELS=('empty_query_and_two_distinct_active_identities','spoken_identity_and_detached_result_cannot_navigate','open_second_and_archived_id_back_preserves_scope','literal_symbols_unicode_and_no_private_body_results','keyset_pages_exact_no_drops_or_duplicates','unchanged_all_cells_reopen_and_independent_backup_restore')
+SEARCH_LABELS=('empty_query_and_two_distinct_active_identities','ordinary_todo_same_title_excluded','spoken_identity_and_detached_result_cannot_navigate','open_second_and_archived_id_back_preserves_scope','literal_symbols_unicode_and_no_private_body_results','keyset_pages_exact_no_drops_or_duplicates','unchanged_all_cells_reopen_and_independent_backup_restore')
 
 SEARCH_V3_LABELS=('schema3_user_version_same_name_ids_query_scope_no_write','schema3_reopen_backup_restore_zero_change')
 def search_native_receipt(out,require_v3=False):

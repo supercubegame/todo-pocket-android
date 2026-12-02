@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.app.Instrumentation;
 import android.os.Bundle;
 import android.content.Context;
+import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import java.lang.reflect.*;
 import java.time.*;
@@ -805,14 +806,14 @@ public final class V12DeviceTest extends Instrumentation {
             s.addCategory(7,"对照分类");s.addApplication(9,"对照应用","");s.addActivity(71,7,9,"无关活动");s.addActivity(72,7,9,"无关活动");s.setShortcut(7,9,true);
             s.addTodo("keep-ui","非空本机待办");s.recordBatch("unrelated",List.of(row("other-row",72,"2028-03-01",999)));
             searchNeed(scalar(s.getReadableDatabase(),"SELECT count(*) FROM todos WHERE id='keep-ui'")==1&&scalar(s.getReadableDatabase(),"SELECT cents FROM ledger WHERE id='other-row' AND activity_id=72")==999&&s.shortcutApplications(7).contains(9L),"owned nonempty unrelated fixture");
-            s.addCategory(801,"家庭");s.addCategory(802,"工作");s.addApplication(803,"共享应用","");s.addActivity(8101,801,803,"早读🌱");s.addActivity(8102,802,803,"早读🌱");s.addActivity(8103,802,803,"早读🌱");s.addActivity(8104,802,0,"预算 50%_A\\café");s.savePath(8101,List.of("只在路径里"));s.createNote("search-private-note",8102,"私密笔记标题");NoteDocument body=new NoteDocument();body.add(NoteDocument.Block.text("search-private-block","不搜索这段私密内容",true));s.saveNote("search-private-note",body.snapshot());
+            s.addCategory(801,"家庭");s.addCategory(802,"工作");s.addApplication(803,"共享应用","");s.addActivity(8101,801,803,"早读🌱");s.addActivity(8102,802,803,"早读🌱");s.addActivity(8103,802,803,"早读🌱");s.addActivity(8104,802,0,"预算 50%_A\\café");s.addTodo("search-same-title-todo","早读🌱");s.savePath(8101,List.of("只在路径里"));s.createNote("search-private-note",8102,"私密笔记标题");NoteDocument body=new NoteDocument();body.add(NoteDocument.Block.text("search-private-block","不搜索这段私密内容",true));s.saveNote("search-private-note",body.snapshot());
             try(AppDatabase.ActivityArchivePlan p=s.prepareActivityArchive(8103,true)){searchNeed(s.confirmActivityArchive(p),"archived fixture");}
             for(int i=0;i<26;i++)s.addActivity(8200+i,801,803,"页例 "+i);before=appendCells(n,true);wire=s.exportState();
         }
         MainActivity a=null;long end=android.os.SystemClock.uptimeMillis()+65000;List<Long> only=Arrays.asList(8101L,8102L),all=Arrays.asList(8101L,8102L,8103L);MainActivity.isolatedActivitySearchTest=true;
         try{
             a=(MainActivity)startActivitySync(new android.content.Intent(c,MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));final MainActivity active=a;TodayScreen host=a.shortcutTestScreen();searchNeed(host!=null,"real host");
-            searchWidget(a,"activity-search-open",null,true,end);searchWidget(a,"activity-search-submit",null,true,end);searchWidget(a,"activity-search-status","请输入活动标题。",false,end);searchQuery(a,"早读",1,only,end);searchNeed(Arrays.equals(before,appendCells(n,true)),"search preview readonly");searchPass("empty_query_and_two_distinct_active_identities");
+            searchWidget(a,"activity-search-open",null,true,end);searchWidget(a,"activity-search-submit",null,true,end);searchWidget(a,"activity-search-status","请输入活动标题。",false,end);searchQuery(a,"早读",1,only,end);searchNeed(Arrays.equals(before,appendCells(n,true)),"search preview readonly");searchNeed(moneyScalar(n,"SELECT count(*) FROM todos WHERE id='search-same-title-todo' AND title='早读🌱'")==1,"ordinary same-title todo fixture retained");searchPass("empty_query_and_two_distinct_active_identities");searchPass("ordinary_todo_same_title_excluded");
             final android.view.View[] old={null};runOnMainSync(()->{List<android.view.View> found=new ArrayList<>();searchFind(active.getWindow().getDecorView(),"activity-search-hit-8101",found);searchNeed(found.size()==1,"first stable result");old[0]=found.get(0);android.view.accessibility.AccessibilityNodeInfo info=old[0].createAccessibilityNodeInfo();try{String spoken=String.valueOf(info.getContentDescription());searchNeed(spoken.contains("家庭")&&spoken.contains("8101")&&spoken.contains("早读"),"spoken identity");}finally{info.recycle();}});searchWidget(a,"activity-search-query","修改关键词",false,end);runOnMainSync(()->{searchNeed(!old[0].isAttachedToWindow(),"old result detached");old[0].performClick();searchNeed(host.activities.selected==0,"stale click did not open detail");});searchNeed(Arrays.equals(before,appendCells(n,true)),"stale click no writes");searchQuery(a,"早读",1,only,end);searchPass("spoken_identity_and_detached_result_cannot_navigate");
             searchWidget(a,"activity-search-hit-8102",null,true,end);searchWidget(a,"activity-fields-8102",null,false,end);searchNeed(host.activities.selected==8102,"second identity not title");runOnMainSync(active::onBackPressed);searchResults(a,1,only,end);searchWidget(a,"activity-search-archives",null,true,end);searchWidget(a,"activity-search-submit",null,true,end);searchResults(a,1,all,end);
             searchWidget(a,"activity-search-hit-8103",null,true,end);searchWidget(a,"archive-history-8103",null,false,end);appendClick(a,"返回搜索",end);searchResults(a,1,all,end);runOnMainSync(()->{List<android.view.View> in=new ArrayList<>(),flags=new ArrayList<>();searchFind(active.getWindow().getDecorView(),"activity-search-query",in);searchFind(active.getWindow().getDecorView(),"activity-search-archives",flags);searchNeed(in.size()==1&&flags.size()==1&&"早读".contentEquals(((android.widget.EditText)in.get(0)).getText())&&((android.widget.CheckBox)flags.get(0)).isChecked(),"back retained query and archive scope");});searchPass("open_second_and_archived_id_back_preserves_scope");
@@ -1041,6 +1042,63 @@ public final class V12DeviceTest extends Instrumentation {
     }
     private static void bookVisible(android.view.View v,Set<String> out){if(v instanceof android.widget.TextView&&v.isShown())out.add(((android.widget.TextView)v).getText().toString());if(v instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)v;for(int i=0;i<g.getChildCount();i++)bookVisible(g.getChildAt(i),out);}}
     private void bookKey(android.app.Activity a,String key,long end)throws Exception{searchWidget(a,key,null,true,end);}
+    private void bookSelectedId(ScheduleBookActivity a,long id,Long category,long end)throws Exception{
+        long until=Math.min(end,android.os.SystemClock.uptimeMillis()+10000);
+        long[] got={-1,-1};
+        while(android.os.SystemClock.uptimeMillis()<until){runOnMainSync(()->{
+            List<android.view.View> found=new ArrayList<>();searchFind(a.getWindow().getDecorView(),"book-status",found);
+            if(found.size()!=1||!(found.get(0) instanceof android.widget.TextView))return;
+            String text=((android.widget.TextView)found.get(0)).getText().toString();
+            java.util.regex.Matcher m=java.util.regex.Pattern.compile("[^\\n]+ · #([0-9]+)\\n[^\\n]+ · 分类 #([0-9]+)").matcher(text);
+            if(m.matches()){got[0]=Long.parseLong(m.group(1));got[1]=Long.parseLong(m.group(2));}
+        });if(got[0]==id&&(category==null||got[1]==category.longValue())){
+            log.append("BOOK_UI_SELECTED id=").append(got[0]);if(category!=null)log.append(" category=").append(got[1]);log.append('\n');return;
+        }android.os.SystemClock.sleep(30);}throw new AssertionError("expected activity #"+id+" got "+Arrays.toString(got));
+    }
+    private static List<Long> pagedIds(){List<Long> ids=new ArrayList<>();for(long id=8100;id<8175;id++)if((id-8100)%3!=1)ids.add(id);return ids;}
+    private void addPagedBookFixture(ScheduleBookHome h)throws Exception{
+        Path f=h.root.resolve("book").resolve("data.db");try(SQLiteDatabase db=SQLiteDatabase.openDatabase(f.toString(),null,SQLiteDatabase.OPEN_READWRITE)){
+            db.beginTransaction();try{
+                db.execSQL("INSERT INTO categories(id,name,position) VALUES(800,'分页分类A',800),(801,'分页分类B',801)");
+                for(long id=8100;id<8175;id++){String title=((id-8100)%3==1)?"分页其他":"分页专用";db.execSQL("INSERT INTO activities(id,category_id,application_id,title,archived) VALUES(?,?,?,?,0)",new Object[]{id,(id&1)==0?800:801,null,title});}
+                long position=0;try(Cursor c=db.rawQuery("SELECT COALESCE(MAX(position),-1)+1 FROM todos",null)){if(c.moveToFirst())position=c.getLong(0);}
+                db.execSQL("INSERT INTO todos(id,title,done,position) VALUES(?,?,0,?)",new Object[]{"paged-ordinary","分页专用",position});
+                try(Cursor c=db.rawQuery("SELECT COUNT(*),SUM(title='分页专用'),COUNT(DISTINCT CASE WHEN title='分页专用' THEN category_id END),(SELECT COUNT(*) FROM todos WHERE id='paged-ordinary' AND title='分页专用') FROM activities WHERE category_id IN (800,801)",null)){
+                    scheduleNeed(c.moveToFirst()&&c.getInt(0)==75&&c.getInt(1)==50&&c.getInt(2)==2&&c.getInt(3)==1,"incomplete mixed search fixture");
+                    log.append("BOOK_UI_FIXTURE activities=").append(c.getInt(0)).append(" hits=").append(c.getInt(1)).append(" categories=").append(c.getInt(2)).append(" same_title_todo=").append(c.getInt(3)).append('\n');
+                }db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+        }
+    }
+    private byte[] pagedRawSnapshot(ScheduleBookHome h)throws Exception{
+        Path f=h.root.resolve("book").resolve("data.db");ByteArrayOutputStream b=new ByteArrayOutputStream();DataOutputStream out=new DataOutputStream(b);
+        try(SQLiteDatabase db=SQLiteDatabase.openDatabase(f.toString(),null,SQLiteDatabase.OPEN_READONLY);Cursor names=db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name!='android_metadata' ORDER BY name",null)){
+            while(names.moveToNext()){String t=names.getString(0);String q=t.equals("category_shortcuts")?"SELECT category_id,application_id FROM category_shortcuts ORDER BY category_id,application_id":"SELECT rowid,* FROM "+t+" ORDER BY rowid";str(out,t);try(Cursor rows=db.rawQuery(q,null)){out.writeInt(rows.getColumnCount());for(String n:rows.getColumnNames())str(out,n);out.writeInt(rows.getCount());while(rows.moveToNext())for(int i=0;i<rows.getColumnCount();i++){int ty=rows.getType(i);out.writeByte(ty);if(ty==Cursor.FIELD_TYPE_INTEGER)out.writeLong(rows.getLong(i));else if(ty==Cursor.FIELD_TYPE_FLOAT)out.writeLong(Double.doubleToRawLongBits(rows.getDouble(i)));else if(ty==Cursor.FIELD_TYPE_STRING)str(out,rows.getString(i));else if(ty==Cursor.FIELD_TYPE_BLOB)bytes(out,rows.getBlob(i));else if(ty!=Cursor.FIELD_TYPE_NULL)throw new AssertionError("unexpected v5 cell type "+ty);}}}
+        }out.flush();return b.toByteArray();
+    }
+    private void removePagedFixture(ScheduleBookHome h){
+        try(SQLiteDatabase db=SQLiteDatabase.openDatabase(h.root.resolve("book/data.db").toString(),null,SQLiteDatabase.OPEN_READWRITE)){
+            db.beginTransaction();try{
+                scheduleNeed(db.delete("todos","id=?",new String[]{"paged-ordinary"})==1,"wrong disposable todo count");
+                scheduleNeed(db.delete("activities","id BETWEEN 8100 AND 8174 AND category_id IN (800,801)",null)==75,"wrong disposable activity count");
+                scheduleNeed(db.delete("categories","id IN (800,801)",null)==2,"wrong disposable category count");db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+        }
+    }
+    private static void bookRows(android.view.View v,List<Long> out){
+        String tag=String.valueOf(v.getTag());
+        if(tag.startsWith("book-row-")&&v.isAttachedToWindow()&&v.isShown()){try{out.add(Long.parseLong(tag.substring("book-row-".length())));}catch(NumberFormatException ignored){throw new AssertionError("invalid book row tag "+tag);}}
+        if(v instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)v;for(int i=0;i<g.getChildCount();i++)bookRows(g.getChildAt(i),out);}
+    }
+    private void bookSearchResults(ScheduleBookActivity a,String query,int page,List<Long> expected,boolean more,long end)throws Exception{
+        long until=Math.min(end,android.os.SystemClock.uptimeMillis()+10000);List<Long> observed=new ArrayList<>();
+        while(android.os.SystemClock.uptimeMillis()<until){boolean[] ready={false};runOnMainSync(()->{
+            ArrayList<android.view.View> status=new ArrayList<>();searchFind(a.getWindow().getDecorView(),"book-status",status);observed.clear();bookRows(a.getWindow().getDecorView(),observed);
+            ArrayList<android.view.View> next=new ArrayList<>(),prev=new ArrayList<>();searchFind(a.getWindow().getDecorView(),"book-next",next);searchFind(a.getWindow().getDecorView(),"book-prev",prev);
+            ready[0]=status.size()==1&&status.get(0) instanceof android.widget.TextView&&((android.widget.TextView)status.get(0)).getText().toString().endsWith("标题含「"+query+"」 · 第 "+page+" 页 · 本页 "+expected.size()+" 项")&&observed.equals(expected)&&next.size()==(more?1:0)&&prev.size()==(page>1?1:0);
+        });if(ready[0]){log.append("BOOK_UI_PAGE ").append(page).append(" ids=").append(observed).append('\n');return;}android.os.SystemClock.sleep(30);}
+        throw new AssertionError("book search result mismatch for "+query+" expected "+expected+" got "+observed);
+    }
     // Only the real DocumentsUI SAVE button in the window containing our exact new filename.
     private void bookSystemSave(long end)throws Exception{long until=Math.min(end,android.os.SystemClock.uptimeMillis()+15000);while(android.os.SystemClock.uptimeMillis()<until){android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();boolean clicked=false;try{if(root!=null){String p=String.valueOf(root.getPackageName());if(p.equals("com.android.documentsui")||p.equals("com.google.android.documentsui")){
         int names=0;for(android.view.accessibility.AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText("PocketTodo-schedule-book.zip")){try{if(n.isVisibleToUser()&&n.isEditable()&&"PocketTodo-schedule-book.zip".contentEquals(String.valueOf(n.getText())))names++;}finally{n.recycle();}}
@@ -1082,6 +1140,19 @@ public final class V12DeviceTest extends Instrumentation {
         android.accessibilityservice.AccessibilityServiceInfo info=getUiAutomation().getServiceInfo();int flags=info.flags;info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;getUiAutomation().setServiceInfo(info);addMonitor(sys);android.app.Instrumentation.ActivityMonitor seen=addMonitor(ScheduleBookActivity.class.getName(),null,false);MainActivity main=null;ScheduleBookActivity a=null;long end=android.os.SystemClock.uptimeMillis()+105000;MainActivity.isolatedScheduleBookTest=true;
         try{main=(MainActivity)startActivitySync(new android.content.Intent(c,MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));searchWidget(main,"today-schedule-book",null,true,end);a=(ScheduleBookActivity)seen.waitForActivityWithTimeout(8000);scheduleNeed(a!=null,"normal Today entry");searchWidget(a,"book-pick",null,false,end);scheduleNeed(h.open()==null&&calls[0]==0,"no implicit import");bookPass("native_today_entry_no_auto_import");
             for(int n=0;n<2;n++){bookKey(a,"book-pick",end);appendObserve(file,"android:id/title",true,true,true,end);searchWidget(a,"book-import-confirm",null,false,end);bookKey(a,"book-import-confirm",end);bookStatus(a,"请先勾选",end);scheduleNeed(h.open()==null,"no book before consent");if(n==0){bookKey(a,"book-cancel",end);bookStatus(a,"已取消",end);scheduleNeed(h.open()==null,"cancel made a book");}else{bookKey(a,"book-consent",end);bookKey(a,"book-import-confirm",end);searchWidget(a,"book-row-72",null,false,end);}}scheduleNeed(calls[0]==2,"two separate chosen files for cancel then confirm");bookPass("real_saf_cancel_unchecked_confirm_and_publish");
+            searchWidget(a,"book-search-query","同名",false,end);bookKey(a,"book-search-submit",end);bookSearchResults(a,"同名",1,Arrays.asList(71L,72L,73L),false,end);bookKey(a,"book-row-72",end);bookSelectedId(a,72,null,end);bookKey(a,"book-back",end);try(ActivityScheduleStore searched=h.open()){scheduleNeed(searched.rule(71)==null&&searched.rule(72)==null&&searched.rule(73)==null,"same-title search does not write schedules");}bookPass("same_title_query_keyset_ids_readonly");
+            searchWidget(a,"book-filter",null,false,end);byte[] originalBook=pagedRawSnapshot(h);addPagedBookFixture(h);byte[] pagedBefore=pagedRawSnapshot(h);
+            scheduleNeed(!Arrays.equals(originalBook,pagedBefore),"disposable search fixture missing");List<Long> paged=pagedIds();
+            searchWidget(a,"book-search-query","分页专用",false,end);bookKey(a,"book-search-submit",end);
+            bookSearchResults(a,"分页专用",1,paged.subList(0,24),true,end);bookKey(a,"book-next",end);
+            bookSearchResults(a,"分页专用",2,paged.subList(24,48),true,end);bookKey(a,"book-next",end);
+            bookSearchResults(a,"分页专用",3,paged.subList(48,50),false,end);bookKey(a,"book-row-8174",end);
+            bookSelectedId(a,8174,800L,end);bookKey(a,"book-back",end);searchWidget(a,"book-filter",null,false,end);byte[] afterPaged=pagedRawSnapshot(h);
+            scheduleNeed(Arrays.equals(pagedBefore,afterPaged),"paged UI changed book cells");
+            log.append("BOOK_UI_READONLY before=").append(MediaRepository.digest(pagedBefore)).append(" after=").append(MediaRepository.digest(afterPaged)).append('\n');
+            removePagedFixture(h);scheduleNeed(Arrays.equals(originalBook,pagedRawSnapshot(h)),"fixture teardown changed original book");
+            searchWidget(a,"book-search-query","同名",false,end);bookKey(a,"book-search-submit",end);
+            bookSearchResults(a,"同名",1,Arrays.asList(71L,72L,73L),false,end);bookPass("same_title_ordinary_todo_two_categories_keyset_ui_24_24_2_last_id");
             searchWidget(a,"book-row-71",null,false,end);searchWidget(a,"book-row-73",null,false,end);final ScheduleBookActivity shown=a;Set<String> text=new HashSet<>();runOnMainSync(()->bookVisible(shown.getWindow().getDecorView(),text));scheduleNeed(!text.contains("私有")&&!text.contains("金额")&&!text.contains("甲"),"private values shown");bookKey(a,"book-row-73",end);searchWidget(a,"book-back",null,false,end);runOnMainSync(()->{List<android.view.View> found=new ArrayList<>();searchFind(shown.getWindow().getDecorView(),"book-preview",found);scheduleNeed(found.isEmpty(),"archived writable form");});bookKey(a,"book-back",end);
             bookKey(a,"book-row-72",end);bookKey(a,"book-weekdays",end);bookKey(a,"book-preview",end);bookKey(a,"book-cancel",end);try(ActivityScheduleStore w=h.open()){scheduleNeed(w.rule(71)==null&&w.rule(72)==null&&w.rule(73)==null,"cancel changed rules");}bookPass("stable_duplicate_ids_archived_readonly_private_values_absent");
             bookStaleTrial(a,h,end);ActivitySchedule old=new ActivitySchedule(1,"2000-01-01","2000-01-01","UTC");

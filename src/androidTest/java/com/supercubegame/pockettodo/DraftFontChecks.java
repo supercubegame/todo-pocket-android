@@ -139,12 +139,54 @@ final class DraftFontChecks {
         ArrayList<Button> hits=new ArrayList<>();visibleNamed(decor,caption,hits);Button old=dialog.getButton(nativeId);
         need((old==null||!old.isShown())&&hits.size()==1&&tag.equals(hits.get(0).getTag())&&hits.get(0).isEnabled(),"expected one owned top action: "+caption);return hits.get(0);
     }
+    // Only the compact Android 14 editor's fixed top action. Other buttons keep their original IME and scroll rules.
+    private void tapTopCancel34(Button b)throws Exception{
+        if(Build.VERSION.SDK_INT<34)throw new AssertionError("draft-font: unexpected top cancel API");
+        final long deadline=Math.min(end,SystemClock.uptimeMillis()+8000);
+        final AlertDialog owner=dialog;
+        final Window w=ui(owner::getWindow);
+        final IBinder token=ui(b::getWindowToken);
+        need(w!=null&&token!=null,"missing top cancel window or token");
+        int min=Math.round(c.getResources().getDisplayMetrics().density*48f),equal=0,reads=0;
+        Frame anchor=null,prev=null;
+        for(;;){
+            need(SystemClock.uptimeMillis()<deadline,"top cancel did not settle; no touch: "+lastGeometry);
+            Frame f=sample(b,false);Rect target=hit(f,true,min);lastGeometry=f.diag();
+            need(target!=null&&(anchor==null||anchor.sameNonIme(f)),"top cancel target changed or clipped; no touch: "+lastGeometry);
+            if(anchor==null)anchor=f;
+            boolean imeAgreement=ui(()->{
+                need(dialog==owner&&owner.isShowing()&&owner.getWindow()==w&&w.getDecorView()==f.decor
+                        &&b.getRootView()==f.decor&&b.getWindowToken()==token&&PKG.equals(b.getContext().getPackageName()),
+                        "top cancel owner changed; no touch");
+                Rect display=new Rect();f.decor.getWindowVisibleDisplayFrame(display);
+                need(f.decor.hasWindowFocus()&&b.hasWindowFocus()&&b.isClickable()&&onScreen(b)&&full(b).equals(target)&&display.contains(target)
+                        &&modernOuter(f.decor,"取消","note-draft-cancel",AlertDialog.BUTTON_NEGATIVE)==b,
+                        "top cancel identity or geometry changed; no touch");
+                WindowInsets insets=f.decor.getRootWindowInsets();
+                return insets!=null&&insets.isVisible(WindowInsets.Type.ime())==(f.ime!=null);
+            });
+            reads++;
+            if(imeAgreement){equal=prev!=null&&prev.matches(f)?equal+1:1;prev=f;}
+            else{equal=0;prev=null;}
+            if(equal==3){
+                need(SystemClock.uptimeMillis()<deadline,"top cancel deadline before input");
+                tapRect(target);
+                out.append("DRAFT_OUTER_HIT top ").append(target.toShortString()).append(" ime=").append(f.ime==null?"none":f.ime.toShortString())
+                   .append(" reads=").append(reads).append(" input=down_up\n");
+                return;
+            }
+            SystemClock.sleep(Math.min(55,Math.max(0,deadline-SystemClock.uptimeMillis())));
+        }
+    }
     private void outerCancel()throws Exception{
         at("editor-cancel");
         if((api>=34||(api==26&&main.getResources().getConfiguration().screenWidthDp>0&&main.getResources().getConfiguration().screenWidthDp<=360))&&TodayScreen.roomyDraftNeeded(main.getResources().getConfiguration().fontScale,main.getResources().getConfiguration().screenWidthDp)){
             Button b=ui(()->{need(dialog.isShowing()&&dialog.getWindow()!=null,"draft closed before cancel");View decor=dialog.getWindow().getDecorView();need(decor.hasWindowFocus(),"draft no longer owns input");modernOuter(decor,"保存","note-draft-commit",AlertDialog.BUTTON_POSITIVE);return modernOuter(decor,"取消","note-draft-cancel",AlertDialog.BUTTON_NEGATIVE);});
-            int[] moves={0};Frame stable=readyFrame(b,false,true,moves),now=sample(b,false);int min=Math.round(c.getResources().getDisplayMetrics().density*48f);Rect hit=hit(now,true,min);
-            need(stable.matches(now)&&hit!=null,"top cancel not fully reachable before tap: "+now.diag());out.append("DRAFT_OUTER_HIT top ").append(hit.toShortString()).append(" ime=").append(now.ime==null?"none":now.ime.toShortString()).append('\n');tapRect(hit);
+            if(Build.VERSION.SDK_INT>=34)tapTopCancel34(b);
+            else{
+                int[] moves={0};Frame stable=readyFrame(b,false,true,moves),now=sample(b,false);int min=Math.round(c.getResources().getDisplayMetrics().density*48f);Rect hit=hit(now,true,min);
+                need(stable.matches(now)&&hit!=null,"top cancel not fully reachable before tap: "+now.diag());out.append("DRAFT_OUTER_HIT top ").append(hit.toShortString()).append(" ime=").append(now.ime==null?"none":now.ime.toShortString()).append('\n');tapRect(hit);
+            }
         }else{Button b=ui(()->dialog.getButton(AlertDialog.BUTTON_NEGATIVE));need(b!=null&&ui(()->"取消".contentEquals(b.getText())),"unexpected outer cancel");click(b,false);}
         until("native dialog did not close",()->ui(()->!dialog.isShowing()?Boolean.TRUE:null));
     }

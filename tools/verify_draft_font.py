@@ -356,6 +356,8 @@ def full_evidence_controls():
 def host():
     from verify_draft_tap import one as replay_owned_tap, FILE
     replay_owned_tap(FILE,mutations=True)
+    from verify_outer_cancel import one as replay_outer_cancel
+    replay_outer_cancel(FILE,mutations=True)
     full_evidence_controls()
     import copy
     env={'GITHUB_ACTIONS':'true','GITHUB_RUN_ID':'701','GITHUB_RUN_ATTEMPT':'1','GITHUB_SHA':'0'*40}

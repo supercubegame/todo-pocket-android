@@ -571,7 +571,7 @@ def isolated_runner(adb, gate, build_env):
     assert app_certificate == test_certificate, "default app/test signing certificates differ"
     require_registration(adb, gate, "default", "V12DeviceTest")
     try:
-        args = ["gradle", "--no-daemon", "--console=plain", "-PpocketSchema3Runner=true", "assembleDebugAndroidTest"]
+        args = ["gradle", "--offline", "--no-daemon", "--console=plain", "-PpocketSchema3Runner=true", "assembleDebugAndroidTest"]
         # Emulator setup changes ANDROID_USER_HOME. Build with the environment
         # captured before that setup so AGP reuses the original debug keystore.
         p = subprocess.run(args, capture_output=True, text=True, timeout=300, env=build_env)
@@ -588,7 +588,7 @@ def isolated_runner(adb, gate, build_env):
         subprocess.run(prefix + ["install", "-r", "-t", str(test)], check=True, timeout=120)
         require_registration(adb, gate, "schema3", "Schema3DeviceTest")
         device(adb, gate)
-        args = ["gradle", "--no-daemon", "--console=plain", "-PpocketSchema3RestoreRunner=true", "assembleDebugAndroidTest"]
+        args = ["gradle", "--offline", "--no-daemon", "--console=plain", "-PpocketSchema3RestoreRunner=true", "assembleDebugAndroidTest"]
         p = subprocess.run(args, capture_output=True, text=True, timeout=300, env=build_env)
         text = p.stdout + "\n" + p.stderr
         Path("device-schema3-restore-build.txt").write_text(text)

@@ -1396,7 +1396,7 @@ def _png_chunk(kind,body):
     return (struct.pack(">I",len(body))+kind+body+
             struct.pack(">I",zlib.crc32(kind+body)&0xffffffff))
 
-def _deterministic_paged_png(page,width=595,height=842,mutate_pixel=False):
+def _deterministic_paged_png(page,width=595,height=842,mutate_pixel=False,red_deltas=None):
     """Self-contained 8-bit RGBA PNG; fixture bytes are not expected Android output."""
     rows=[]
     for y in range(height):
@@ -1404,6 +1404,7 @@ def _deterministic_paged_png(page,width=595,height=842,mutate_pixel=False):
         for x in range(width):
             red=(page*53+x*7+y*3)&255
             if mutate_pixel and x==0 and y==0:red^=1
+            if red_deltas and (x,y) in red_deltas:red=(red+red_deltas[(x,y)])&255
             row.extend((red,(page*17+(x//16)*11+(y//19)*7)&255,
                         (page*29+x//31+y//23)&255,255))
         rows.append(bytes(row))
@@ -1992,11 +1993,8 @@ def external_receiver_report(value, expected, context):
 
 def external_receiver_report_selftest():
     """Use actual 595x842 PNG bytes and decoded features, not stand-in hashes."""
-    import io
-    from PIL import Image
     raws=[_deterministic_paged_png(i) for i in (1,2,3)]
-    changed=Image.open(io.BytesIO(raws[1])).convert("RGBA")
-    r,g,b,a=changed.getpixel((123,456));changed.putpixel((123,456),((r+1)%256,g,b,a));buf=io.BytesIO();changed.save(buf,"PNG");raws[1]=buf.getvalue()
+    raws[1]=_deterministic_paged_png(2,red_deltas={(123,456):1})
     files=[]
     for i,raw in enumerate(raws,1):files.append(dict(name=f"page-{i:03d}.png",bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest(),**_decoded_png_feature(raw)))
     ident=dict(source="a"*40,run="123",run_attempt="1",api=34,nonce="b"*32,sender="pkg",sender_uid=10001,receiver_uid=10002)
@@ -2005,7 +2003,7 @@ def external_receiver_report_selftest():
     external_receiver_report(receipts,expected,dict(source=ident["source"],run=ident["run"],run_attempt=ident["run_attempt"],api=ident["api"]))
     bad=[]
     x=json.loads(json.dumps(receipts));x[2]["observed"][1],x[2]["observed"][2]=x[2]["observed"][2],x[2]["observed"][1];bad.append("swapped_page_summaries")
-    x=json.loads(json.dumps(receipts));mut=Image.open(io.BytesIO(raws[1])).convert("RGBA");rr,gg,bb,aa=mut.getpixel((123,456));mut.putpixel((123,456),((rr+1)%256,gg,bb,aa));b2=io.BytesIO();mut.save(b2,"PNG");r2=b2.getvalue();x[2]["observed"][1].update(bytes=len(r2),sha256=hashlib.sha256(r2).hexdigest(),**_decoded_png_feature(r2));bad.append("second_page_one_pixel_delta")
+    x=json.loads(json.dumps(receipts));r2=_deterministic_paged_png(2,red_deltas={(123,456):2});x[2]["observed"][1].update(bytes=len(r2),sha256=hashlib.sha256(r2).hexdigest(),**_decoded_png_feature(r2));bad.append("second_page_one_pixel_delta")
     x=json.loads(json.dumps(receipts));x[2]["observed"][2]["pixel_sha256"]="f"*64;bad.append("same_dimensions_new_summary")
     x=json.loads(json.dumps(receipts));x[2]["nonce"]="c"*32;bad.append("mixed_nonce")
     x=json.loads(json.dumps(receipts));x[2]["run"]="124";bad.append("mixed_run")

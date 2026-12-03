@@ -2,8 +2,7 @@
 """Local-only replay of the existing report with the same manifest builder.
 No adb, Gradle, APK, Intent, chooser, network, or device operation."""
 from pathlib import Path
-import argparse, copy, hashlib, importlib.util, json, io
-from PIL import Image
+import argparse, copy, hashlib, importlib.util, json
 HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('paged',HERE/'verify_paged_exports.py');mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
 
@@ -13,7 +12,7 @@ def main():
  sender,receiver=10001,10002; source='a'*40; run='9001'; attempt='1'; api=34
  raws=[mod._deterministic_paged_png(i) for i in (1,2,3)]
  # Actual re-encoded one-pixel mutation on page 2.
- im=Image.open(io.BytesIO(raws[1])).convert('RGBA');r,g,b,al=im.getpixel((123,456));im.putpixel((123,456),((r+1)%256,g,b,al));o=io.BytesIO();im.save(o,'PNG');raws[1]=o.getvalue()
+ raws[1]=mod._deterministic_paged_png(2,red_deltas={(123,456):1})
  pages=[png_meta(x,i) for i,x in enumerate(raws,1)]
  fixtures=[('pdf',b'%PDF-1.7 fixture'),('single',raws[0]),('three',raws),('markdown',b'PK\x03\x04notes.md fixture')]
  manifests=[];nonces=[]

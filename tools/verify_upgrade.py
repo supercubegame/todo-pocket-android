@@ -494,6 +494,8 @@ def read_candidate(folder, source, run):
 
 
 SIGNING_OVERLAY_SHA256 = "8e2753bbfe7641fcfec3bd334fc3ef8aacea9655ece644dd1e962ef59798a7e7"  # Reviewed build.gradle, signing-only delta against OLD_SOURCE.
+SETTINGS_OVERLAY_SHA256 = "b6d992dcc652632934c2149c04ab9e5a1769f57f1bd097afc8d7d4dc1a444b48"  # Reviewed settings.gradle: only adds the Maven Central mirror before repo1, so old and new builds share repository identities in the module seed.
+OLD_OVERLAY_FILES = ["build.gradle", "settings.gradle"]
 BASELINE_NAME = "legacy.apk"
 BASELINE_META = "baseline.json"
 BASELINE_SCOPE = "PINNED_SOURCE_SINGLE_BUILD_SAME_RUN_ONLY"
@@ -573,11 +575,74 @@ def baseline_pair(value, old, candidate, seal):
                    ['install','-r','-t','upgrade-evidence/candidate.apk']], 'SHARED_INPUT_INSTALL_PATH')
 
 
+MIRROR_REPOSITORY = "maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') }"
+CENTRAL_REPOSITORY = "maven { url = uri('https://repo1.maven.org/maven2') }"
+
+
+def settings_mirror_structure(text):
+    """Both repository blocks must try the mirror after google() and before repo1; a mirror 404 falls through, a repo1 429 does not."""
+    code=[line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("//")]
+    need(code.count(MIRROR_REPOSITORY)==2 and code.count(CENTRAL_REPOSITORY)==2 and code.count("google()")==2, "SETTINGS_MIRROR_COUNTS")
+    for first, middle, last in [(i, i+1, i+2) for i, line in enumerate(code) if line=="google()"]:
+        need(code[first:last+1]==["google()", MIRROR_REPOSITORY, CENTRAL_REPOSITORY], "SETTINGS_MIRROR_ORDER")
+    need(code.count("gradlePluginPortal()")==1 and code.index("gradlePluginPortal()")>code.index(CENTRAL_REPOSITORY), "SETTINGS_PORTAL_LAST")
+
+
+def old_overlay_binding(names, old_files, root_files):
+    """The pinned old app may differ from its commit only by the two reviewed overlays, byte for byte the current files."""
+    need(names==OLD_OVERLAY_FILES, "OLD_SOURCE_DIFF_ESCAPES_SIGNING")
+    need(old_files["build.gradle"]==root_files["build.gradle"] and digest(old_files["build.gradle"])==SIGNING_OVERLAY_SHA256, "OLD_SOURCE_DIFF_ESCAPES_SIGNING")
+    need(old_files["settings.gradle"]==root_files["settings.gradle"] and digest(old_files["settings.gradle"])==SETTINGS_OVERLAY_SHA256, "OLD_SOURCE_DIFF_ESCAPES_SIGNING")
+
+
+def settings_overlay_selftest():
+    """Real git, real repository files, no Gradle: the mirror never lands in only one of the two builds."""
+    import tempfile
+    root=Path(__file__).resolve().parents[1]
+    current={name:(root/name).read_bytes() for name in OLD_OVERLAY_FILES}
+    settings=current["settings.gradle"].decode()
+    settings_mirror_structure(settings)
+    need(digest(current["settings.gradle"])==SETTINGS_OVERLAY_SHA256, "SETTINGS_OVERLAY_HASH_STALE")
+    legacy=settings.replace("        "+MIRROR_REPOSITORY+"\n","")
+    need(legacy!=settings and MIRROR_REPOSITORY not in legacy and legacy.count(CENTRAL_REPOSITORY)==2, "LEGACY_FIXTURE_NOT_BUILT")
+    def structure_rejects(text):
+        try: settings_mirror_structure(text)
+        except AssertionError: return True
+        return False
+    swapped=settings.replace(MIRROR_REPOSITORY+"\n        "+CENTRAL_REPOSITORY, "@@").replace("@@", CENTRAL_REPOSITORY+"\n        "+MIRROR_REPOSITORY)
+    one_block=settings.replace("        "+MIRROR_REPOSITORY+"\n","",1)
+    commented=settings.replace(MIRROR_REPOSITORY,"// "+MIRROR_REPOSITORY)
+    portal_first=settings.replace("        google()\n","        gradlePluginPortal()\n        google()\n",1)
+    mutants={"legacy":legacy,"swapped":swapped,"one_block":one_block,"commented":commented,"portal_first":portal_first}
+    for name,text in mutants.items():
+        need(text!=settings and structure_rejects(text), "SETTINGS_MUTANT_SURVIVED_"+name)
+    outcomes=[]
+    with tempfile.TemporaryDirectory() as temp:
+        old=Path(temp)/"old"; old.mkdir()
+        def git(*args): return subprocess.check_output(["git","-C",str(old),*args],text=True,timeout=30).strip()
+        git("init","-q"); git("config","user.email","fixture@example.invalid"); git("config","user.name","fixture")
+        (old/"build.gradle").write_text("legacy build\n"); (old/"settings.gradle").write_text(legacy); (old/"README.md").write_text("legacy\n")
+        git("add","."); git("commit","-q","-m","fixture")
+        def files(): return {name:(old/name).read_bytes() for name in OLD_OVERLAY_FILES}
+        def check(label):
+            names=git("diff","HEAD","--name-only").splitlines()
+            try: old_overlay_binding(names,files(),current)
+            except AssertionError: outcomes.append((label,False)); return
+            outcomes.append((label,True))
+        (old/"build.gradle").write_bytes(current["build.gradle"]); check("signing_only")
+        (old/"settings.gradle").write_bytes(current["settings.gradle"]); check("both_overlays")
+        (old/"settings.gradle").write_bytes(swapped.encode()); check("wrong_settings")
+        (old/"settings.gradle").write_bytes(current["settings.gradle"]); (old/"README.md").write_text("escaped\n"); check("extra_file")
+    expected=[("signing_only",False),("both_overlays",True),("wrong_settings",False),("extra_file",False)]
+    need(outcomes==expected, "OLD_OVERLAY_CONTROLS "+repr(outcomes))
+    print("SETTINGS_MIRROR_HOST 1 positive, "+str(len(mutants))+" structure mutants, 3 old-overlay refusals; real git; NO_GRADLE_NOT_DEPENDENCY_RESOLUTION")
+
+
 def freeze_old():
     root=Path.cwd();old=root/'upgrade-old';sdk=Path(os.environ['ANDROID_HOME']);cert=json.loads((signing_directory()/'credentials.json').read_text())['certificate']
     def git(*args):return subprocess.check_output(['git','-C',str(old),*args],text=True,timeout=30).strip()
-    need(git('rev-parse','HEAD')==OLD_SOURCE and git('diff','HEAD','--name-only')=='build.gradle' and
-         (old/'build.gradle').read_bytes()==(root/'build.gradle').read_bytes() and digest((old/'build.gradle').read_bytes())==SIGNING_OVERLAY_SHA256, 'OLD_SOURCE_DIFF_ESCAPES_SIGNING')
+    need(git('rev-parse','HEAD')==OLD_SOURCE, 'OLD_SOURCE_DIFF_ESCAPES_SIGNING')
+    old_overlay_binding(git('diff','HEAD','--name-only').splitlines(),{n:(old/n).read_bytes() for n in OLD_OVERLAY_FILES},{n:(root/n).read_bytes() for n in OLD_OVERLAY_FILES})
     out=old/'build/outputs/apk/debug';apk=out/'todo-pocket-android-debug.apk'
     need(not any(p.is_symlink() for p in [old,out,*[x for x in out.parents if x!=root and root in x.parents]]) and
          list(out.glob('*.apk'))==[apk], 'ONE_PINNED_OLD_OUTPUT_REQUIRED')
@@ -1329,9 +1394,12 @@ def build_old():
     overlay=(root / "build.gradle").read_bytes()
     need(digest(overlay)==SIGNING_OVERLAY_SHA256,"OLD_SIGNING_OVERLAY_NOT_REVIEWED")
     (old / "build.gradle").write_bytes(overlay)
+    repositories=(root / "settings.gradle").read_bytes()
+    need(digest(repositories)==SETTINGS_OVERLAY_SHA256,"OLD_SETTINGS_OVERLAY_NOT_REVIEWED")
+    (old / "settings.gradle").write_bytes(repositories)
     changed = subprocess.check_output(["git", "-C", str(old), "diff", "--name-only"],
                                       text=True, timeout=30).splitlines()
-    need(changed == ["build.gradle"], "OLD_SOURCE_DIFF_ESCAPES_SIGNING")
+    need(changed == OLD_OVERLAY_FILES, "OLD_SOURCE_DIFF_ESCAPES_SIGNING")
     text = (root / ".github/workflows/android.yml").read_text()
     marker = "        run: &verified_build |\n"
     need(text.count(marker) == 1, "ONE_PRESERVED_BUILD_GUARD")
@@ -1466,6 +1534,7 @@ def legacy_field_seed_host_selftest():
 
 
 def selftest():
+    settings_overlay_selftest()
     legacy_field_seed_host_selftest()
     ledger_ui_helper_selftest()
     baseline_transfer_selftest()

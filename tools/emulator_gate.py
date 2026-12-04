@@ -2978,7 +2978,28 @@ def broken26_host():
     print('API26_FIRST_BAD_HOST 2 valid selections + 24 refusals; no new write of image bytes; NOT Android',flush=True)
 
 
+def summarize_stop_infra_retries(process_stops):
+    """Keep transport-255 retries visible in every native result summary."""
+    return [{"source": "stop_verified", "infra_retries": stop["infra_retries"],
+             "transport_255": stop["transport_255"], "probes": stop["probes"],
+             "release_ready": stop["release_ready"]}
+            for stop in process_stops if stop.get("infra_retries", 0)]
+
+
+def summarize_stop_infra_retries_selftest():
+    retry = {"status": "PASS", "infra_retries": 1,
+             "transport_255": [{"sequence": 1, "returncode": 255}],
+             "probes": [{"returncode": 255, "stdout": "", "stderr": ""}],
+             "release_ready": False}
+    assert summarize_stop_infra_retries([retry, {"status": "PASS", "infra_retries": 0}]) == [{
+        "source": "stop_verified", "infra_retries": 1,
+        "transport_255": retry["transport_255"], "probes": retry["probes"],
+        "release_ready": False}]
+    print("STOP_INFRA_SUMMARY_HOST transport_255=1 raw_probe=1 release_ready=False PASS; NOT_ANDROID", flush=True)
+
+
 def parser_selftest():
+    summarize_stop_infra_retries_selftest()
     from verify_note_owner_ui import host as note_owner_host
     note_owner_host()
     late_derive_host()
@@ -4324,6 +4345,7 @@ public class ImageImportFixture {
         assert [e.get('source') for e in hardening_geometry]==[[1536,768],[640,320],[640,320],[640,320]],'hardening geometry must stay separate from the one native 1280x640 fixture'
         assert hardening_geometry[2].get('observed_crop')==(jl,jt,jr,jb) and hardening_geometry[3].get('observed_mask')==[jml,jmt,jmr,jmb],'JPEG geometry entries must carry the observed rectangles'
         jpeg_summary={'source':[jw,jh],'crop':[jl,jt,jr,jb],'mask':[jml,jmt,jmr,jmb],'pixels':jpeg_pixels,'source_sha256':jpeg_id,'derived_sha256':jpeg_derived_id,'derived_bytes':len(jpeg_derived_bytes)}
+        infra_retries[:] = summarize_stop_infra_retries(process_stops)
         result={'status':'PASS','scope':'NATIVE_TODO_CATEGORY_ACTIVITY_PATH_CHECKIN_LEDGER_NOTE_RESTORE_SLICE','ledger_calendar':'NATIVE_MULTI_DATE_LEDGER_PASS','saf_restore':'NATIVE_SAF_RESTORE_PREVIEW_CONFIRM_PASS','checkin_history':'NATIVE_CHECKIN_HISTORY_BACKDATE_PASS','note_editor':'NATIVE_TEXT_IMAGE_NOTE_PASS','api':API,'count':len(checks),'checks':checks,'screenshots':shots,'infra_retries':infra_retries,'restore_undo':'NOT_IMPLEMENTED','restore_preview_lifecycle':'NOT_TESTED','checkin_schedules':'NOT_IMPLEMENTED','real_photo_selection':'NOT_IMPLEMENTED','photos':'NOT_TESTED','sharing':'NOT_TESTED','release_ready':False}
         result.update(real_photo_selection='NATIVE_SAF_PNG_PASS',photos='SYNTHETIC_PNG_ONLY',image_picker_lifecycle='CANCEL_AND_RESTART_ONLY',jpeg='NOT_TESTED',camera='NOT_IMPLEMENTED')
         result.update(real_photo_selection='NATIVE_SAF_PNG_JPEG_PASS',photos='SYNTHETIC_PNG_JPEG_ONLY',jpeg='NATIVE_SAF_EXACT_PRIVATE_COPY_PASS',image_first_note='CANCEL_REJECT_CREATE_RESTART_PASS',image_pixel_budget='20000000_ACCEPTED_20005000_REJECTED',exif_orientation='NOT_TESTED',whole_note_memory='NOT_TESTED')
@@ -4339,6 +4361,7 @@ public class ImageImportFixture {
         result['image_fixture_navigation']=image_fixture_navigation
         result['database_directory_traces']=directory_traces
     except Exception as exc:
+        infra_retries[:] = summarize_stop_infra_retries(process_stops)
         result={'status':'FAIL','api':API,'count':len(checks),'checks':checks,'error':repr(exc),'screenshots':shots,'infra_retries':infra_retries,'release_ready':False,'process_stops':process_stops}
         result['restore_picker_traces']=restore_picker_traces
         result['summary_navigation_traces']=summary_navigation_traces

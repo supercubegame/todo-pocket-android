@@ -18,7 +18,9 @@ def stop_verified(adb, serial, package, *, runner=subprocess.run,
             not 0 < budget <= 30):
         raise ValueError("serial and bounded wait required")
     record = {"status": "FAIL", "package": package, "force_stop_attempts": 0,
-              "probes": [], "scope": "COMMAND_ACK_AND_OBSERVED_ABSENCE_NOT_LMK"}
+              "probes": [], "transport_255": [], "infra_retries": 0,
+              "release_ready": False,
+              "scope": "COMMAND_ACK_AND_OBSERVED_ABSENCE_NOT_LMK"}
     prefix = [str(adb), "-s", serial, "shell", "-n", "-T"]
     def invoke(args, timeout, target):
         target.update(args=prefix + args, timeout=timeout)
@@ -38,6 +40,7 @@ def stop_verified(adb, serial, package, *, runner=subprocess.run,
         assert re.fullmatch(r"[1-9][0-9]*", text) and int(text) > 1, "one positive app PID required"
         return text
     started = monotonic()
+    transport_retry_used = False
     try:
         record["before"] = {}
         original = pid_result(invoke(["pidof", package], 10, record["before"]))
@@ -73,7 +76,32 @@ def stop_verified(adb, serial, package, *, runner=subprocess.run,
                 raise TimeoutError("app still present after bounded wait")
             observation = {}
             record["probes"].append(observation)
-            current = pid_result(invoke(["pidof", package], min(10, remaining), observation))
+            try:
+                current = pid_result(invoke(["pidof", package], min(10, remaining), observation))
+            except subprocess.CalledProcessError as original_failure:
+                exact_transport_255 = (not transport_retry_used and
+                                       observation.get("returncode") == 255 and
+                                       observation.get("stdout") == "" and
+                                       observation.get("stderr") == "")
+                if not exact_transport_255:
+                    raise
+                transport_retry_used = True
+                record["infra_retries"] = 1
+                retry = {"sequence": len(record["probes"]),
+                         "command": list(observation["args"]),
+                         "returncode": observation["returncode"],
+                         "stdout_empty": observation["stdout"] == "",
+                         "stderr_empty": observation["stderr"] == "",
+                         "reobservation": None}
+                record["transport_255"].append(retry)
+                retry_observation = {}
+                record["probes"].append(retry_observation)
+                try:
+                    current = pid_result(invoke(["pidof", package], min(10, remaining), retry_observation))
+                except subprocess.CalledProcessError:
+                    retry["reobservation"] = retry_observation
+                    raise original_failure
+                retry["reobservation"] = retry_observation
             if current is None:
                 record["status"] = "PASS"
                 return record
@@ -151,7 +179,11 @@ def contract(stop):
         ("delayed", [(0, "82\n", ""), (0, "", ""), (0, "82\n", ""), (1, "", "")], None, 1),
         ("already_absent", [(1, "", ""), (0, "", ""), (1, "", "")], None, 1),
         ("command_255", [(0, "82\n", ""), (255, "", "")], subprocess.CalledProcessError, 1),
-        ("probe_255", [(0, "82\n", ""), (0, "", ""), (255, "", "")], subprocess.CalledProcessError, 1),
+        ("probe_255_recovered", [(0, "82\n", ""), (0, "", ""), (255, "", ""), (1, "", "")], None, 1),
+        ("probe_255_repeated", [(0, "82\n", ""), (0, "", ""), (255, "", ""), (255, "", "")], subprocess.CalledProcessError, 1),
+        ("probe_255_other_nonzero", [(0, "82\n", ""), (0, "", ""), (255, "", ""), (2, "", "")], subprocess.CalledProcessError, 1),
+        ("probe_255_stdout", [(0, "82\n", ""), (0, "", ""), (255, "", ""), (255, "partial", "")], subprocess.CalledProcessError, 1),
+        ("probe_255_stderr", [(0, "82\n", ""), (0, "", ""), (255, "", ""), (255, "", "warning")], subprocess.CalledProcessError, 1),
         ("new_pid", [(0, "82\n", ""), (0, "", ""), (0, "83\n", "")], AssertionError, 1),
         ("empty_zero", [(0, "82\n", ""), (0, "", ""), (0, "", "")], AssertionError, 1),
         ("nonempty_one", [(0, "82\n", ""), (0, "", ""), (1, "82\n", "")], AssertionError, 1),
@@ -197,9 +229,20 @@ def contract(stop):
             assert result["probes"][-1]["returncode"] == 1 and result["probes"][-1]["stdout"] == ""
         if name == "delayed":
             assert len(result["probes"]) == 2
-        if name in ("command_255", "probe_255", "preprobe_255"):
+        if name.startswith("probe_255_"):
+            assert result["probes"][0]["returncode"] == 255
+            assert result["probes"][0]["stdout"] == result["probes"][0]["stderr"] == ""
+            assert result["probes"][1]["args"] == result["probes"][0]["args"]
+            assert result["transport_255"] and result["transport_255"][0]["sequence"] == 1
+            assert result["transport_255"][0]["command"] == result["probes"][0]["args"]
+            assert result["transport_255"][0]["returncode"] == 255
+            assert result["transport_255"][0]["stdout_empty"] is True and result["transport_255"][0]["stderr_empty"] is True
+            assert result["transport_255"][0]["reobservation"] is result["probes"][1]
+            assert result["infra_retries"] == 1
+        if name in ("command_255", "preprobe_255"):
             assert caught.returncode == 255 and caught.stdout == "" and caught.stderr == ""
             assert records[-1]["original_failure"]["returncode"] == 255
+            assert records[-1]["infra_retries"] == 0 and records[-1]["transport_255"] == []
         if name in ("command_timeout", "probe_timeout"):
             assert caught is answers[-1]
             assert records[-1]["original_failure"]["type"] == "TimeoutExpired"
@@ -282,6 +325,89 @@ def rebuilt_observation_selftest(workflow, stop_check=stop_verified):
     print('RECREATED_STOP_HOST',len(cases),'actual generated callback cases; no added stop, old evidence unchanged; HOST_NOT_ANDROID',flush=True)
 
 
+def stop_verified_mutation_selftest():
+    'Each stop mutation is source-proven, then rejected by the same host checker.'
+    import inspect
+    source = inspect.getsource(stop_verified)
+    package = "com.example.fixture"
+
+    def run(checker, answers):
+        queue = list(answers)
+        calls = []
+        def runner(args, **kwargs):
+            assert args[:6] == ["adb", "-s", "test-serial", "shell", "-n", "-T"]
+            assert args[6:] in (["pidof", package], ["am", "force-stop", package])
+            calls.append(args)
+            item = queue.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return subprocess.CompletedProcess(args, *item)
+        records = []
+        value = checker("adb", "test-serial", package, runner=runner,
+                        monotonic=lambda: 0, sleep=lambda _: None,
+                        budget=2, emit=records.append)
+        assert records and records[-1] is value
+        return value, calls
+
+    pre = (0, "82\n", "")
+    stop = (0, "", "")
+    absent = (1, "", "")
+    transient = (255, "", "")
+    def metadata(value, calls, *, probes=2):
+        assert value["status"] == "PASS"
+        assert value["release_ready"] is False
+        assert len(calls) == 4 and len(value["probes"]) == probes
+        assert value["probes"][0].get("returncode") == 255
+        assert value["transport_255"] and value["infra_retries"] == 1
+        item = value["transport_255"][0]
+        assert item["sequence"] == 1 and item["command"] == value["probes"][0]["args"]
+        assert item["returncode"] == 255 and item["stdout_empty"] and item["stderr_empty"]
+        assert item["reobservation"] is value["probes"][1]
+        assert item["reobservation"]["returncode"] == 1
+
+    before_old = 'original = pid_result(invoke(["pidof", package], 10, record["before"]))'
+    before_new = ('try:\n'
+                  '            original = pid_result(invoke(["pidof", package], 10, record["before"]))\n'
+                  '        except subprocess.CalledProcessError:\n'
+                  '            original = pid_result(invoke(["pidof", package], 10, record["before"]))')
+    variants = [
+        ("empty_output_guard", 'observation.get("stdout") == "" and\n                                       observation.get("stderr") == ""', "True",
+         [pre, stop, (255, "partial", ""), absent], "behavior"),
+        ("multiple_reobservations", "not transport_retry_used and", "True and",
+         [pre, stop, transient, transient, absent], "behavior"),
+        ("before_retry", before_old, before_new,
+         [(255, "", ""), pre, stop, absent], "behavior"),
+        ("unchecked_reobservation", 'current = pid_result(invoke(["pidof", package], min(10, remaining), retry_observation))',
+         "current = None", [pre, stop, transient, pre, absent], "probe_count"),
+        ("drop_transport_record", 'record["transport_255"].append(retry)', "pass",
+         [pre, stop, transient, absent], "metadata"),
+        ("erase_original_probe", 'record["probes"].append(observation)', 'record["probes"].append({})',
+         [pre, stop, transient, absent], "metadata"),
+    ]
+    rejected = 0
+    for name, old, new, answers, kind in variants:
+        assert source.count(old) == 1, name + " mutation anchor must be unique"
+        changed = source.replace(old, new, 1)
+        assert changed != source, name + " mutation did not change source"
+        scope = dict(globals())
+        exec(compile(changed, "<stop-verified-mutant-" + name + ">", "exec"), scope)
+        candidate = scope["stop_verified"]
+        try:
+            value, calls = run(candidate, answers)
+            if kind == "metadata":
+                metadata(value, calls)
+            elif kind == "probe_count":
+                assert len(value["probes"]) == 3 and value["probes"][-1]["returncode"] == 1
+            else:
+                raise AssertionError(name + " mutation survived")
+        except (AssertionError, subprocess.CalledProcessError, TimeoutError):
+            rejected += 1
+        else:
+            raise AssertionError(name + " mutation survived")
+    print("STOP_VERIFIED_MUTANTS " + str(rejected) + "/" + str(len(variants)) +
+          " source_replacements=" + str(len(variants)) + " rejected HOST_ONLY_NOT_ANDROID", flush=True)
+    return rejected
+
 def selftest():
     rebuilt_observation_selftest(Path(".github/workflows/android.yml").read_text())
     import contextlib
@@ -306,8 +432,10 @@ def selftest():
                 pass
             else:
                 raise AssertionError("stop mutant survived: " + old)
+        stop_mutants = stop_verified_mutation_selftest()
     print("PROCESS_STOP_CONTROLS " + str(count) + "/" + str(count) +
-          " PASS; mutants=3/3 rejected; HOST_INJECTED_NOT_ANDROID", flush=True)
+          " PASS; mutants=3/3 rejected; stop_mutants=" + str(stop_mutants) +
+          "/6 rejected; HOST_INJECTED_NOT_ANDROID", flush=True)
     return count
 
 
@@ -2611,10 +2739,13 @@ sys.exit(int(os.environ.get("ADB_CODE","0")))
                 assert exc.stdout == "" and exc.stderr == "" and exc.cmd == command
             else:
                 assert final == 1 and stops[-1]["status"] == "PASS"
-            assert len(calls.read_text().splitlines()) == 3, "stop or query was replayed"
-            assert len(records) == 2 and all(r["timeout_seconds"] <= 10 for r in records)
+            assert len(calls.read_text().splitlines()) == (3 if final == 1 else 4), "stop or query was replayed"
+            assert len(records) == (2 if final == 1 else 3) and all(r["timeout_seconds"] <= 10 for r in records)
             assert stops[-1]["force_stop_attempts"] == 1
-            if final == 255: assert stops[-1]["original_failure"]["returncode"] == 255
+            if final == 255:
+                assert stops[-1]["original_failure"]["returncode"] == 255
+                assert stops[-1]["probes"][0]["returncode"] == 255
+                assert stops[-1]["transport_255"][0]["reobservation"] is stops[-1]["probes"][1]
         calls.unlink(missing_ok=True); records = []
         runner = make_runner(str(adb), "emulator-5554", command[-1], records,
                              environment=dict(base, ADB_CODE="1"), tracer=str(trace))

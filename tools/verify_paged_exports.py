@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import shlex
+import time
 import tempfile
 import tarfile
 import zipfile
@@ -686,8 +687,11 @@ def paged_signing_build(args, signing, timeout):
     output = redacted(p.stdout)
     print(output, flush=True)
     if p.returncode:
-        raise RuntimeError("Paged signing build failed; exit=" + str(p.returncode) +
-                           "\n" + output[-6000:])
+        failure = RuntimeError("Paged signing build failed; exit=" + str(p.returncode) +
+                               "\n" + output[-6000:])
+        # The message keeps the short tail; classification needs the whole (redacted) output.
+        failure.output = output
+        raise failure
     return output
 
 
@@ -1741,7 +1745,10 @@ public final class PagedHostCheck {
 def run(args,timeout=90):
     p=subprocess.run(list(map(str,args)),text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout)
     print(p.stdout,flush=True)
-    if p.returncode:raise RuntimeError("Paged command failed: "+str(args)+"\n"+p.stdout[-6000:])
+    if p.returncode:
+        failure=RuntimeError("Paged command failed: "+str(args)+"\n"+p.stdout[-6000:])
+        failure.output=p.stdout
+        raise failure
     return p.stdout
 
 def text_check(text):
@@ -2023,6 +2030,262 @@ def external_receiver_report_selftest():
     return bad
 
 
+def size_gradle_fixture(kind, libs=40):
+    """Same shape as the #813 database(34) failure: one configuration failure, many repository leaves."""
+    lines = ["FAILURE: Build failed with an exception.", "", "* What went wrong:",
+             "A problem occurred configuring root project 'todo-pocket-android'.",
+             "> Could not resolve all artifacts for configuration ':classpath'."]
+    for i in range(libs):
+        coordinate = "org.fixture%d:lib%d:1.%d" % (i, i, i)
+        lines += ["   > Could not resolve " + coordinate + ".", "     Required by:",
+                  "         project : > com.android.application:com.android.application.gradle.plugin:8.7.3 > com.android.tools.build:gradle:8.7.3"]
+        if kind == "429":
+            for host, verb in (("https://repo1.maven.org/maven2", "HEAD"), ("https://plugins.gradle.org/m2", "GET")):
+                url = "%s/org/fixture%d/lib%d/1.%d/lib%d-1.%d.pom" % (host, i, i, i, i, i)
+                lines += ["      > Could not resolve " + coordinate + ".",
+                          "         > Could not get resource '" + url + "'.",
+                          "            > Could not " + verb + " '" + url + "'. Received status code 429 from server: Too Many Requests"]
+        else:
+            lines += ["      > No cached version of " + coordinate + " available for offline mode."]
+    lines += ["", "* Try:", "> Run with --stacktrace option to get the stack trace.", "", "BUILD FAILED in 1m 3s", ""]
+    return "\n".join(lines)
+
+
+def size_build_contract(ns):
+    """Host doubles exercise the real classifier and the real apk_size_comparison control flow.
+    No Gradle, network, Maven or Android runs here."""
+    import contextlib
+    import secrets
+    import sys
+    import types
+    from unittest.mock import patch
+    labels = []
+    def need(value, label):
+        assert value, label
+        labels.append(label)
+    p429, pmiss, step, compare = ns["size_gradle_429"], ns["size_offline_miss"], ns["size_build_step"], ns["apk_size_comparison"]
+    good, miss = size_gradle_fixture("429"), size_gradle_fixture("offline")
+    need(len(good) > 6000 and len(miss) > 6000, "fixture_exceeds_error_tail")
+    need(p429(good) and not pmiss(good), "429_recognised")
+    need(pmiss(miss) and not p429(miss), "offline_miss_recognised")
+    need(not p429(good[-6000:]) and not pmiss(miss[-6000:]), "tail_only_not_classifiable")
+    leaf = "Received status code 429 from server: Too Many Requests"
+    for name, bad in (("403", good.replace("429", "403")), ("500", good.replace("429", "500")),
+                      ("empty", ""), ("not_text", None),
+                      ("two_sections", good.replace("* Try:", "* Try:\n* What went wrong:\nx\n* Try:", 1)),
+                      ("task_failure", good.replace("* What went wrong:", "> Task :assembleDebug FAILED\n* What went wrong:", 1)),
+                      ("assertion", good.replace("* Try:", "AssertionError\n* Try:", 1)),
+                      ("no_build_failed", good.replace("BUILD FAILED", "BUILD SUCCESSFUL")),
+                      ("other_project_line", good.replace("A problem occurred configuring root project 'todo-pocket-android'.", "A problem occurred evaluating root project 'x'.")),
+                      ("unknown_line", good.replace("* Try:", "> Something else failed\n* Try:", 1)),
+                      ("foreign_host", good.replace("https://repo1.maven.org/maven2/org/fixture0", "https://example.invalid/maven2/org/fixture0")),
+                      ("mixed_with_offline_miss", good.replace("* Try:", "> No cached version of a:b:1 available for offline mode.\n* Try:", 1)),
+                      ("no_leaf", good.replace(leaf, "Network down"))):
+        need(not p429(bad), "429_refuses_" + name)
+    for name, bad in (("mixed_with_429", miss.replace("* Try:", "> Could not GET 'https://repo1.maven.org/maven2/a/b/1/b-1.pom'. " + leaf + "\n* Try:", 1)),
+                      ("task_failure", miss.replace("* What went wrong:", "> Task :assembleDebug FAILED\n* What went wrong:", 1)),
+                      ("unknown_line", miss.replace("* Try:", "> Plugin was not found\n* Try:", 1)),
+                      ("no_build_failed", miss.replace("BUILD FAILED", "BUILD SUCCESSFUL"))):
+        need(not pmiss(bad), "offline_miss_refuses_" + name)
+    table = [(("offline", 0, miss), ("offline_cache_miss", True, "online", 0)),
+             (("offline", 0, good), ("other", False, None, 0)),
+             (("offline", 0, ""), ("other", False, None, 0)),
+             (("online", 0, good), ("dependency_429_only", True, "online", 60)),
+             (("online", 1, good), ("dependency_429_only", True, "online", 180)),
+             (("online", 2, good), ("dependency_429_exhausted", False, None, 0)),
+             (("online", 0, miss), ("other", False, None, 0)),
+             (("online", 0, good.replace("429", "403")), ("other", False, None, 0))]
+    for index, (arguments, expected) in enumerate(table):
+        got = step(*arguments)
+        need((got["kind"], got["retry"], got["next_mode"], got["wait"]) == expected, "policy_" + str(index))
+    caught = None
+    try:
+        step("sideways", 0, good)
+    except AssertionError as exc:
+        caught = exc
+    need(caught is not None and "INVALID_MODE" in str(caught), "policy_invalid_mode")
+    # Real apk_size_comparison, with a real git-archive-shaped tar and recorded Gradle invocations.
+    here = Path(__file__).resolve().parents[1]
+    reviewed = (here / "settings.gradle").read_bytes()
+    legacy = (b"pluginManagement {\n    repositories {\n        google()\n"
+              b"        maven { url = uri('https://repo1.maven.org/maven2') }\n        gradlePluginPortal()\n    }\n}\n"
+              b"rootProject.name = 'todo-pocket-android'\n")
+    def scenario(label, script, waits, attempts, raises=None, legacy_bytes=legacy, build_text=None, root_settings=None):
+        with tempfile.TemporaryDirectory(prefix="paged-size-host-") as temporary:
+            temp = Path(temporary)
+            apk = temp / "build/outputs/apk/debug/app-debug.apk"
+            apk.parent.mkdir(parents=True)
+            apk.write_bytes(b"current-apk-bytes")
+            (temp / "settings.gradle").write_bytes(root_settings or reviewed)
+            calls, sleeps, printed = [], [], io.StringIO()
+            def archive(args, **kwargs):
+                assert args[:2] == ["git", "-C"] and args[3] == "archive" and args[4] == "452969cf2f053bb8c527d3fb2dc3bf1fbf4afe21"
+                with tarfile.open(fileobj=kwargs["stdout"], mode="w") as tar:
+                    for name, data in (("settings.gradle", legacy_bytes),
+                                       ("build.gradle", build_text or b"plugins { id 'com.android.application' version '8.7.3' }\n"),
+                                       ("README.md", b"x")):
+                        info = tarfile.TarInfo(name); info.size = len(data)
+                        tar.addfile(info, io.BytesIO(data))
+                return subprocess.CompletedProcess(args, 0)
+            def build(args, signing, timeout):
+                args = [str(item) for item in args]
+                first = not calls
+                calls.append(args)
+                project = Path(args[args.index("-p") + 1])
+                assert timeout == 360 and args[0] == "gradle" and args[-1] == "assembleDebug"
+                assert (project / "settings.gradle").read_bytes() == reviewed, "settings overlay missing at build time"
+                assert ("--offline" in args) == first, "offline only on the first attempt"
+                action = script[len(calls) - 1] if len(calls) <= len(script) else "overrun"
+                if action == "pass":
+                    out = project / "build/outputs/apk/debug/old.apk"
+                    out.parent.mkdir(parents=True); out.write_bytes(b"old")
+                    return ""
+                failure = RuntimeError("Paged signing build failed; exit=1\n" + action[-6000:] if action != "overrun" else "overrun")
+                if action != "no_output":
+                    failure.output = action
+                raise failure
+            schema = types.SimpleNamespace(certificate=lambda path, gate: "c" * 64)
+            upgrade = types.SimpleNamespace(SETTINGS_OVERLAY_SHA256=hashlib.sha256(reviewed).hexdigest())
+            replace = dict(paged_signing=lambda cert: dict(mode="disposable", key="k"), paged_signing_dsl=lambda s: "",
+                           paged_signing_build=build, run=lambda *a, **k: "")
+            error = None; result = None
+            with patch.dict(sys.modules, verify_schema3=schema, verify_upgrade=upgrade), \
+                 patch.dict(compare.__globals__, replace), patch.object(subprocess, "run", archive), \
+                 patch.object(time, "sleep", lambda seconds: sleeps.append(seconds)), contextlib.redirect_stdout(printed):
+                try:
+                    result = compare(object(), root=temp)
+                except Exception as exc:
+                    error = exc
+            need(raises is not None or error is None, "unexpected_failure_" + label + ": " + repr(error)[:200])
+            need(sleeps == waits, "waits_" + label)
+            need(len(calls) == len(attempts), "gradle_calls_" + label)
+            if raises is None:
+                need(error is None and [(a["mode"], a["outcome"], a["classification"], a["retry_wait_seconds"]) for a in result["build_attempts"]] == attempts
+                     and [a["attempt"] for a in result["build_attempts"]] == list(range(1, len(attempts) + 1))
+                     and result["baseline_settings_sha256_before_overlay"] == hashlib.sha256(legacy_bytes).hexdigest()
+                     and result["settings_overlay_sha256"] == hashlib.sha256(reviewed).hexdigest()
+                     and result["baseline_installed"] is False, "recorded_" + label)
+            else:
+                need(type(error) is raises, "refused_" + label)
+            need(printed.getvalue().count("PAGED_SIZE_BUILD_ATTEMPT ") == len(attempts), "logged_" + label)
+    other = "FAILURE: Build failed\n> Task :compileDebugJavaWithJavac FAILED\nerror: boom\n"
+    scenario("offline_pass", ["pass"], [], [("offline", "PASS", "none", 0)])
+    scenario("miss_then_pass", [miss, "pass"], [], [("offline", "FAIL", "offline_cache_miss", 0), ("online", "PASS", "none", 0)])
+    scenario("miss_429_pass", [miss, good, "pass"], [60],
+             [("offline", "FAIL", "offline_cache_miss", 0), ("online", "FAIL", "dependency_429_only", 60), ("online", "PASS", "none", 0)])
+    scenario("miss_429_429_pass", [miss, good, good, "pass"], [60, 180],
+             [("offline", "FAIL", "offline_cache_miss", 0), ("online", "FAIL", "dependency_429_only", 60),
+              ("online", "FAIL", "dependency_429_only", 180), ("online", "PASS", "none", 0)])
+    scenario("429_exhausted", [miss, good, good, good, "pass"], [60, 180],
+             [("offline", "FAIL", "offline_cache_miss", 0), ("online", "FAIL", "dependency_429_only", 60),
+              ("online", "FAIL", "dependency_429_only", 180), ("online", "FAIL", "dependency_429_exhausted", 0)], raises=RuntimeError)
+    scenario("offline_other", [other, "pass"], [], [("offline", "FAIL", "other", 0)], raises=RuntimeError)
+    scenario("offline_no_output", ["no_output", "pass"], [], [("offline", "FAIL", "other", 0)], raises=RuntimeError)
+    scenario("online_403", [miss, good.replace("429", "403"), "pass"], [],
+             [("offline", "FAIL", "offline_cache_miss", 0), ("online", "FAIL", "other", 0)], raises=RuntimeError)
+    scenario("online_task_failure", [miss, other, "pass"], [],
+             [("offline", "FAIL", "offline_cache_miss", 0), ("online", "FAIL", "other", 0)], raises=RuntimeError)
+    scenario("repositories_in_project", ["pass"], [], [], raises=AssertionError, build_text=b"repositories { mavenCentral() }\n")
+    scenario("unreviewed_settings", ["pass"], [], [], raises=AssertionError, root_settings=reviewed + b"// edited\n")
+    return labels
+
+
+SIZE_BUILD_FUNCTIONS = ("size_gradle_block", "size_gradle_429", "size_offline_miss", "size_build_step", "apk_size_comparison")
+
+
+def size_build_namespace(mutation=None):
+    import inspect
+    namespace = dict(globals())
+    for name in SIZE_BUILD_FUNCTIONS:
+        source = inspect.getsource(globals()[name])
+        if mutation and mutation[0] == name:
+            assert source.count(mutation[1]) == 1, "size build mutation anchor drift: " + mutation[1]
+            source = source.replace(mutation[1], mutation[2], 1)
+            assert source != inspect.getsource(globals()[name]), "size build mutation did not change source"
+        exec(compile(source, "<size-build-" + name + ">", "exec"), namespace)
+    return namespace
+
+
+def size_output_redaction_control(build=None, signing_select=None):
+    """The retained failure output is the REDACTED output, in fixed signing mode."""
+    import contextlib
+    import secrets
+    from unittest.mock import patch
+    build = build or paged_signing_build
+    signing_select = signing_select or paged_signing
+    with tempfile.TemporaryDirectory(prefix="size-redaction-") as temporary:
+        root = Path(temporary)
+        folder = root / "pocket-signing-26"; folder.mkdir(mode=0o700)
+        key, config = folder / "preview.jks", folder / "credentials.json"
+        key.write_bytes(b"double"); key.chmod(0o600)
+        certificate = b"certificate-double"; digest = hashlib.sha256(certificate).hexdigest()
+        store, secret = secrets.token_hex(18), secrets.token_hex(18)
+        config.write_text(json.dumps(dict(alias="alias", storePassword=store, keyPassword=secret, certificate=digest)))
+        config.chmod(0o600)
+        def fake(args, **kwargs):
+            if args[0] == "keytool":
+                return subprocess.CompletedProcess(args, 0, certificate, b"")
+            return subprocess.CompletedProcess(args, 1, "OUTPUT_SENTINEL\n" + store + "\n" + secret + "\n", None)
+        environment = dict(RUNNER_TEMP=str(root), POCKET_SIGNING_DIR=str(folder), POCKET_STABLE_SIGNING="1")
+        caught = None
+        with patch.dict(os.environ, environment, clear=True), patch.object(subprocess, "run", fake), \
+             contextlib.redirect_stdout(io.StringIO()):
+            signing = signing_select(digest)
+            try:
+                build(["gradle"], signing, 5)
+            except RuntimeError as exc:
+                caught = exc
+        assert caught is not None and isinstance(getattr(caught, "output", None), str)
+        assert "OUTPUT_SENTINEL" in caught.output and store not in caught.output and secret not in caught.output
+        assert store not in str(caught) and secret not in str(caught)
+
+
+def size_build_selftest():
+    labels = size_build_contract(size_build_namespace())
+    assert len(labels) == 85, "size build host control population changed: " + str(len(labels))
+    size_output_redaction_control()
+    mutations = (
+        ("apk_size_comparison", 'flags=["--offline"] if mode=="offline" else []', 'flags=[]'),
+        ("apk_size_comparison", '(project/"settings.gradle").write_bytes(reviewed)', 'pass'),
+        ("apk_size_comparison", 'if not step["retry"]:raise', 'if False:raise'),
+        ("apk_size_comparison", 'if step["wait"]:time.sleep(step["wait"])', 'pass'),
+        ("apk_size_comparison", 'text=getattr(failure,"output",None)', 'text=str(failure)'),
+        ("apk_size_comparison", '"build_attempts":attempts,', ''),
+        ("apk_size_comparison", 'online_failed+=mode=="online"', 'pass'),
+        ("apk_size_comparison", 'assert hashlib.sha256(reviewed).hexdigest()==SETTINGS_OVERLAY_SHA256,"size baseline settings are not the reviewed repository identities"', 'pass'),
+        ("size_build_step", 'if online_failed_before < len(SIZE_429_WAITS):', 'if True:'),
+        ("size_build_step", 'if size_offline_miss(text):', 'if True:'),
+        ("size_gradle_429", 'Received status code 429 from server: Too Many Requests', 'Received status code 4[0-9][0-9] from server: [A-Za-z ]+'),
+        ("size_gradle_block", 'if re.search(r"(?m)^> Task |^.*(?:error:|AssertionError|OutOfMemoryError)", text):\n        return None', 'pass'),
+        ("size_gradle_block", 'if text.count("* What went wrong:") != 1 or text.count("* Try:") != 1:\n        return None', 'pass'),
+    )
+    killed = 0
+    for mutation in mutations:
+        mutant = size_build_namespace(mutation)
+        try:
+            size_build_contract(mutant)
+        except (AssertionError, RuntimeError, KeyError, IndexError, TypeError):
+            killed += 1
+        else:
+            raise AssertionError("size build mutant survived: " + mutation[0] + ": " + mutation[1])
+    import inspect
+    redaction_source = inspect.getsource(paged_signing_build)
+    anchor = "failure.output = output"
+    assert redaction_source.count(anchor) == 1, "size output mutation anchor drift"
+    namespace = dict(globals())
+    exec(compile(redaction_source.replace(anchor, "failure.output = p.stdout", 1), "<size-output-mutant>", "exec"), namespace)
+    try:
+        size_output_redaction_control(namespace["paged_signing_build"])
+    except AssertionError:
+        killed += 1
+    else:
+        raise AssertionError("size output redaction mutant survived")
+    assert killed == len(mutations) + 1 == 14, "size build mutation population incomplete"
+    print("PAGED_SIZE_BUILD_HOST " + str(len(labels)) + " controls " + str(killed) +
+          " implementation mutants; real classifier and apk_size_comparison flow, doubled git/Gradle/sleep; "
+          "NOT_GRADLE_MAVEN_OR_ANDROID", flush=True)
+
+
 def selftest():
     external_receiver_report_selftest()
     single_receiver_wait_selftest()
@@ -2038,6 +2301,7 @@ def selftest():
     print("PAGED_SHARE_FIXTURE_HOST", share_png_fixture_selftest(), flush=True)
     paged_readiness_selftest()
     paged_signing_selftest()
+    size_build_selftest()
     dependency_setup_selftest()
     format_button_selftest()
     native_receipt_selftest()
@@ -2140,12 +2404,90 @@ def rasterizer_controls(folder):
     print("PAGED_RASTER_ORACLE 1 positive 3 negatives PASS INDEPENDENT_PDF_NOT_PRODUCT",flush=True)
     return {"renderer":"pdftocairo","dpi":72,"positive":1,"negative":3,"scope":"INDEPENDENT_RAW_PDF_SAME_EXACT_PIXEL_CHECKER"}
 
-def apk_size_comparison(gate):
+SIZE_429_WAITS = (60, 180)  # Same bounded waits as the CI dependency-429 whitelist; never replays a task.
+SIZE_REPOSITORY_URL = (r"https://(?:repo1\.maven\.org/maven2|repo\.maven\.apache\.org/maven2|"
+                       r"plugins\.gradle\.org/m2)/[A-Za-z0-9_./+-]+")
+SIZE_CONTAINERS = (
+    r"> Could not resolve all (?:artifacts|files) for configuration ':classpath'\.",
+    r"> Could not resolve [A-Za-z0-9_.+-]+:[A-Za-z0-9_.+-]+:[A-Za-z0-9_.+-]+\.",
+    r"> Could not get resource '" + SIZE_REPOSITORY_URL + r"'\.",
+    r"Required by:", r"project : > [A-Za-z0-9_.:+> -]+",
+    r"> There are [1-9][0-9]* more failures with identical causes\.",
+)
+
+
+def size_gradle_block(text):
+    """Body lines of ONE configuration-phase failure, else None. Never a task/test failure."""
+    if text.count("* What went wrong:") != 1 or text.count("* Try:") != 1:
+        return None
+    if re.search(r"(?m)^> Task |^.*(?:error:|AssertionError|OutOfMemoryError)", text):
+        return None
+    if re.search(r"(?m)^BUILD FAILED in .+$", text) is None:
+        return None
+    body = text.split("* What went wrong:", 1)[1].split("* Try:", 1)[0]
+    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    if not lines or not re.fullmatch(r"A problem occurred configuring root project '[^'\n]+'\.", lines[0]):
+        return None
+    return lines[1:]
+
+
+def size_gradle_429(text):
+    """Only repository HTTP 429 leaves inside the known dependency-resolution containers."""
+    lines = size_gradle_block(text if isinstance(text, str) else "")
+    if lines is None:
+        return False
+    leaf = r"> Could not (?:GET|HEAD) '" + SIZE_REPOSITORY_URL + r"'\. Received status code 429 from server: Too Many Requests"
+    found = 0
+    for line in lines:
+        if re.fullmatch(leaf, line):
+            found += 1
+        elif not any(re.fullmatch(pattern, line) for pattern in SIZE_CONTAINERS):
+            return False
+    return found > 0
+
+
+def size_offline_miss(text):
+    """Only 'No cached version ... offline mode' leaves in the same containers (offline never reaches HTTP)."""
+    lines = size_gradle_block(text if isinstance(text, str) else "")
+    if lines is None:
+        return False
+    leaf = r"> No cached version of [A-Za-z0-9_.+-]+:[A-Za-z0-9_.+-]+:[A-Za-z0-9_.+-]+ available for offline mode\."
+    found = 0
+    for line in lines:
+        if re.fullmatch(leaf, line):
+            found += 1
+        elif not any(re.fullmatch(pattern, line) for pattern in SIZE_CONTAINERS):
+            return False
+    return found > 0
+
+
+def size_build_step(mode, online_failed_before, text):
+    """Pure decision after one failed Gradle build of the isolated size baseline.
+    offline: only a recognised cache miss may continue (once, online). online: only recognised
+    repository 429 may be retried, at most len(SIZE_429_WAITS) times. Everything else stops."""
+    if mode == "offline":
+        if size_offline_miss(text):
+            return dict(kind="offline_cache_miss", retry=True, next_mode="online", wait=0)
+        return dict(kind="other", retry=False, next_mode=None, wait=0)
+    assert mode == "online", "PAGED_SIZE_BUILD_INVALID_MODE"
+    if size_gradle_429(text):
+        if online_failed_before < len(SIZE_429_WAITS):
+            return dict(kind="dependency_429_only", retry=True, next_mode="online",
+                        wait=SIZE_429_WAITS[online_failed_before])
+        return dict(kind="dependency_429_exhausted", retry=False, next_mode=None, wait=0)
+    return dict(kind="other", retry=False, next_mode=None, wait=0)
+
+
+def apk_size_comparison(gate, root=None):
     """Build the exact pre-dependency source with the same SDK and existing key.
     This baseline APK is never installed or delivered. No signing key is created.
-    """
+    Repository identities are overlaid with the reviewed settings.gradle so the isolated build
+    reuses the module cache seeded by the current build (the old source alone used repo1/portal
+    only and therefore re-downloaded the whole AGP graph). First try is --offline; only a
+    recognised cache miss continues online, and only recognised repository 429 is retried."""
     from verify_schema3 import certificate
-    root=Path(__file__).resolve().parents[1]
+    from verify_upgrade import SETTINGS_OVERLAY_SHA256
+    root=Path(root) if root else Path(__file__).resolve().parents[1]
     apps=list((root/"build/outputs/apk/debug").glob("*.apk"));assert len(apps)==1
     app=apps[0];current=app.read_bytes();cert=certificate(app,gate);signing=paged_signing(cert)
     baseline="452969cf2f053bb8c527d3fb2dc3bf1fbf4afe21"
@@ -2155,18 +2497,45 @@ def apk_size_comparison(gate):
         with archive.open("wb") as out:
             subprocess.run(["git","-C",str(root),"archive",baseline],stdout=out,check=True,timeout=60)
         with tarfile.open(archive) as files:files.extractall(project,filter="data")
+        reviewed=(root/"settings.gradle").read_bytes()
+        assert hashlib.sha256(reviewed).hexdigest()==SETTINGS_OVERLAY_SHA256,"size baseline settings are not the reviewed repository identities"
+        assert "repositories" not in (project/"build.gradle").read_text(),"size baseline declares project repositories"
+        legacy=hashlib.sha256((project/"settings.gradle").read_bytes()).hexdigest()
+        (project/"settings.gradle").write_bytes(reviewed)
         init=work/"signing.gradle"
         init.write_text("gradle.beforeProject { p -> p.plugins.withId('com.android.application') { "
             "p.androidComponents.finalizeDsl { dsl ->\n"
             +paged_signing_dsl(signing)+" } } }\n")
-        paged_signing_build(["gradle","--no-daemon","--console=plain","-p",project,"-I",init,"assembleDebug"],signing,timeout=360)
+        attempts=[];mode="offline";online_failed=0
+        while True:
+            flags=["--offline"] if mode=="offline" else []
+            try:
+                paged_signing_build(["gradle",*flags,"--no-daemon","--console=plain","-p",project,"-I",init,"assembleDebug"],signing,timeout=360)
+            except RuntimeError as failure:
+                text=getattr(failure,"output",None)
+                step=size_build_step(mode,online_failed,text if isinstance(text,str) else "")
+                attempts.append(dict(attempt=len(attempts)+1,mode=mode,outcome="FAIL",
+                                     classification=step["kind"],retry_wait_seconds=step["wait"]))
+                print("PAGED_SIZE_BUILD_ATTEMPT "+json.dumps(attempts[-1]),flush=True)
+                if not step["retry"]:raise
+                assert len(attempts)<=len(SIZE_429_WAITS)+1,"PAGED_SIZE_BUILD_ATTEMPT_BOUND"
+                online_failed+=mode=="online"
+                if step["wait"]:time.sleep(step["wait"])
+                mode=step["next_mode"]
+                continue
+            attempts.append(dict(attempt=len(attempts)+1,mode=mode,outcome="PASS",
+                                 classification="none",retry_wait_seconds=0))
+            print("PAGED_SIZE_BUILD_ATTEMPT "+json.dumps(attempts[-1]),flush=True)
+            break
         old=list((project/"build/outputs/apk/debug").glob("*.apk"));assert len(old)==1
         assert certificate(old[0],gate)==cert,"size baseline certificate mismatch"
         previous=old[0].read_bytes()
         assert app.read_bytes()==current,"isolated size build changed product APK"
     result={"baseline_commit":baseline,"baseline_bytes":len(previous),"current_bytes":len(current),
             "delta_bytes":len(current)-len(previous),"baseline_sha256":hashlib.sha256(previous).hexdigest(),
-            "current_sha256":hashlib.sha256(current).hexdigest(),"baseline_installed":False}
+            "current_sha256":hashlib.sha256(current).hexdigest(),"baseline_installed":False,
+            "build_attempts":attempts,"settings_overlay_sha256":SETTINGS_OVERLAY_SHA256,
+            "baseline_settings_sha256_before_overlay":legacy}
     print("PAGED_APK_SIZE "+json.dumps(result),flush=True)
     return result
 

@@ -1684,6 +1684,152 @@ def export_identity_selftest():
     print("EXPORT_IDENTITY_HOST cases=20 scope_negative=8 startup_negative=2 timeout=3 binding_negative=3 retention=10to8 actual_caller=2 wiring_negative=4 witnessed_mutants=2 PASS; NOT_ANDROID", flush=True)
 
 
+def share_identity_selftest():
+    """Host red/green control for the database native-share identity reads.
+
+    Red: the frozen ad0783e reads (bare adb shell) lose which read failed and leave no
+    trace. Green: the actual current statements run through the real isolated identity
+    runner against a fake adb. Host subprocesses only; this is NOT Android evidence and
+    does not prove why API26 returned 255."""
+    import ast
+    import os
+    import tempfile
+    from types import SimpleNamespace
+    from verify_schema3 import signal_target_identity
+    package = "com.supercubegame.pockettodo.v12.preview"
+    source = (Path(__file__).resolve().parent/"verify_schema3.py").read_text()
+    frozen = (
+        'old_pid = shell("pidof",gate.PKG).strip()\n'
+        'probes = []\n'
+        'result["process_loss"] = {"old_pid":old_pid,"absence_probes":probes,\n'
+        '                          "injection":"CI_APP_UID_SIGKILL_NOT_LMK","stage":"IDENTITY_READ"}\n'
+        'assert re.fullmatch(r"[1-9][0-9]*",old_pid), "one live product process required: "+repr(old_pid)\n'
+        'identity = command("exec-out","run-as",gate.PKG,"cat","/proc/"+old_pid+"/cmdline",binary=True)\n'
+        'uid = shell("run-as",gate.PKG,"id","-u").strip()\n'
+        'process_status = shell("run-as",gate.PKG,"cat","/proc/"+old_pid+"/status")\n'
+        'target = signal_target_identity(old_pid,identity,uid,process_status,gate.PKG)\n')
+    fake_adb = r"""#!/usr/bin/env python3
+import os,sys
+from pathlib import Path
+a=sys.argv[1:]
+with Path(os.environ["CALL_FILE"]).open("a") as f: f.write(" ".join(a)+"\n")
+rest=a[2:]
+def reply(kind,data):
+    if kind==os.environ.get("FAIL_ON"): sys.exit(255)
+    os.write(1,data); sys.exit(0)
+if "pidof" in rest: reply("pidof",b"8438\n")
+if rest[-2:]==["id","-u"]: reply("uid",b"10077\n")
+if rest[-1].endswith("/cmdline"): reply("cmdline",os.environ["PKG"].encode()+b"\0")
+if rest[-1].endswith("/status"): reply("status",b"Name:\tx\nUid:\t10077\t10077\t10077\t10077\n")
+sys.exit(97)
+"""
+    fake_trace = r"""#!/usr/bin/env python3
+import subprocess,sys
+a=sys.argv[1:]; i=a.index("-o"); open(a[i+1],"wb").write(b"TRACE")
+sys.exit(subprocess.run(a[i+2:],close_fds=False).returncode)
+"""
+    def native(src):
+        tree = ast.parse(src)
+        found = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "native_share_ui"]
+        assert len(found) == 1, "native_share_ui missing"
+        return found[0]
+    def wiring(src):
+        fn = native(src)
+        binds = [n for n in fn.body if isinstance(n, ast.Assign) and
+                 any(isinstance(t, ast.Name) and t.id == "identity_command" for t in n.targets)]
+        assert len(binds) == 1 and ast.unparse(binds[0].value) == "isolated_export_identity(adb, gate.SERIAL, gate.PKG, result)", "share identity binding"
+        imports = [a.name for n in fn.body if isinstance(n, ast.ImportFrom) and
+                   n.module == "verify_process_control" for a in n.names]
+        assert imports.count("isolated_export_identity") == 1, "share identity import"
+        calls = [ast.unparse(n) for n in ast.walk(fn) if isinstance(n, ast.Call) and
+                 isinstance(n.func, ast.Name) and n.func.id == "identity_command"]
+        assert sorted(calls) == sorted([
+            "identity_command('shell', '-n', '-T', 'pidof', gate.PKG)",
+            "identity_command('shell', '-n', '-T', 'pidof', gate.PKG)",
+            "identity_command('exec-out', 'run-as', gate.PKG, 'cat', '/proc/' + old_pid + '/cmdline', binary=True)",
+            "identity_command('shell', '-n', '-T', 'run-as', gate.PKG, 'id', '-u')",
+            "identity_command('shell', '-n', '-T', 'run-as', gate.PKG, 'cat', '/proc/' + old_pid + '/status')"]), "share identity caller bypass"
+        bare = [ast.unparse(n) for n in ast.walk(fn) if isinstance(n, ast.Call) and
+                isinstance(n.func, ast.Name) and n.func.id in ("shell", "command")]
+        assert not [b for b in bare if "/proc/" in b], "bare /proc read in share identity"
+        assert [b for b in bare if "pidof" in b] == ["shell('pidof', gate.PKG)"], "bare pidof beyond the post-loss read"
+    def segment(src):
+        fn = native(src)
+        tries = [n for n in fn.body if isinstance(n, ast.Try)]
+        assert len(tries) == 1
+        body = tries[0].body
+        first = next(i for i, n in enumerate(body) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "old_pid")
+        last = next(i for i, n in enumerate(body) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "target")
+        return ast.Module(body=body[first:last + 1], type_ignores=[])
+    with tempfile.TemporaryDirectory(prefix="share-identity-") as folder:
+        root = Path(folder)
+        adb = root/"adb"; adb.write_text(fake_adb); adb.chmod(0o700)
+        tracer = root/"strace"; tracer.write_text(fake_trace); tracer.chmod(0o700)
+        calls = root/"calls"
+        base_env = dict(os.environ, GITHUB_ACTIONS="true", CALL_FILE=str(calls), PKG=package,
+                        GITHUB_SHA="host", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", TEST_API="26")
+        def run(code, fail_on=None):
+            calls.unlink(missing_ok=True)
+            env = dict(base_env, FAIL_ON=fail_on or "")
+            result = {}
+            prefix = [str(adb), "-s", "emulator-5554"]
+            def command(*args, binary=False):
+                return subprocess.check_output(prefix + list(args), text=not binary, stderr=subprocess.PIPE, timeout=40, env=env)
+            scope = dict(re=re, gate=SimpleNamespace(PKG=package), result=result, command=command,
+                         shell=lambda *args: command("shell", *args), signal_target_identity=signal_target_identity,
+                         identity_command=isolated_export_identity(str(adb), "emulator-5554", package, result,
+                                                                    environment=env, tracer=str(tracer)))
+            caught = None
+            try: exec(compile(code, "<share-identity>", "exec"), scope)
+            except subprocess.CalledProcessError as exc: caught = exc
+            log = calls.read_text().splitlines() if calls.exists() else []
+            return caught, result, log, scope
+        # Red control: the frozen reads hide which read failed and keep no trace.
+        red = ast.Module(body=ast.parse(frozen).body, type_ignores=[])
+        caught, result, log, _ = run(red, "status")
+        assert caught is not None and (caught.returncode, caught.stdout, caught.stderr) == (255, "", ""), "red control did not reproduce 255/empty"
+        assert result["identity_query_traces"] == [] and result["process_loss"]["stage"] == "IDENTITY_READ", "red control unexpectedly traced"
+        assert len(log) == 4 and log[-1].endswith("/status")
+        def green(src):
+            wiring(src)
+            code = segment(src)
+            caught, result, log, scope = run(code)
+            assert caught is None and scope["target"]["status"] == "PASS", "healthy identity reads refused"
+            assert [r["kind"] for r in result["identity_query_traces"]] == ["pidof", "cmdline", "uid", "status"], "identity trace missing"
+            assert len(log) == 4 and result["process_loss"]["stage"] == "IDENTITY_CHECK", "healthy reads replayed or stage lost"
+            for fail_on, stage in (("pidof", None), ("cmdline", "CMDLINE_READ"), ("uid", "UID_READ"), ("status", "STATUS_READ")):
+                caught, result, log, _ = run(code, fail_on)
+                empty = b"" if fail_on == "cmdline" else ""
+                assert caught is not None and (caught.returncode, caught.stdout, caught.stderr) == (255, empty, empty), "original failure changed: " + fail_on
+                trace = result["identity_query_traces"][-1]
+                assert trace["kind"] == fail_on and trace["command_returncode"] == 255, "failing read not traced: " + fail_on
+                assert sum(1 for line in log if (fail_on == "pidof" and "pidof" in line) or
+                           (fail_on == "cmdline" and line.endswith("/cmdline")) or
+                           (fail_on == "uid" and line.endswith("id -u")) or
+                           (fail_on == "status" and line.endswith("/status"))) == 1, "failing read replayed: " + fail_on
+                if stage is None: assert "process_loss" not in result
+                else: assert result["process_loss"]["stage"] == stage, "stage does not name the failing read: " + fail_on
+        green(source)
+        mutants = (
+            ('process_status = identity_command("shell","-n","-T","run-as",gate.PKG,"cat","/proc/"+old_pid+"/status")',
+             'process_status = shell("run-as",gate.PKG,"cat","/proc/"+old_pid+"/status")'),
+            ('uid = identity_command("shell","-n","-T","run-as",gate.PKG,"id","-u").strip()',
+             'uid = shell("run-as",gate.PKG,"id","-u").strip()'),
+            ('old_pid = identity_command("shell","-n","-T","pidof",gate.PKG).strip()\n        probes = []',
+             'old_pid = shell("pidof",gate.PKG).strip()\n        probes = []'),
+            ('result["process_loss"]["stage"] = "STATUS_READ"', 'result["process_loss"]["stage"] = "IDENTITY_READ"'),
+            ('    identity_command=isolated_export_identity(adb,gate.SERIAL,gate.PKG,result)\n', ''),
+        )
+        for before, after in mutants:
+            assert source.count(before) == 1, "share identity mutation anchor"
+            mutated = source.replace(before, after, 1)
+            assert mutated != source
+            try: green(mutated)
+            except (AssertionError, KeyError, NameError, StopIteration): pass
+            else: raise AssertionError("share identity mutant survived: " + before[:60])
+    print("SHARE_IDENTITY_HOST red=1 green=1+4_failures mutants=%d wiring=5_calls_bound PASS; HOST_FAKE_ADB_NOT_ANDROID_OR_ROOT_CAUSE" % len(mutants), flush=True)
+
+
 def isolated_stop_runner(adb, serial, package, records, *, environment=None, tracer="strace"):
     """Explicit CI adapter for stop and post-signal absence; never global."""
     import os
@@ -3261,6 +3407,7 @@ if __name__ == "__main__":
     import sys
     if sys.argv[1:] == ["isolated-selftest"]:
         export_identity_selftest()
+        share_identity_selftest()
         directory_trace_selftest()
         runtime_identity_selftest()
         isolated_stop_selftest()

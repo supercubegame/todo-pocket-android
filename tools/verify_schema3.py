@@ -784,7 +784,7 @@ def native_share_ui(adb, gate):
     import time
     import zipfile
     import xml.etree.ElementTree as ET
-    from verify_process_control import wait_old_absent, isolated_stop_runner
+    from verify_process_control import wait_old_absent, isolated_stop_runner, isolated_export_identity
     out = Path("native-ui")
     report_path = out / "native-result.json"
     parent = json.loads(report_path.read_text())
@@ -798,6 +798,7 @@ def native_share_ui(adb, gate):
               "private_text": "NOT_TESTED", "actual_receiver": "NOT_TESTED"}
     result["process_query_traces"] = []
     loss_runner=isolated_stop_runner(adb,gate.SERIAL,gate.PKG,result["process_query_traces"])
+    identity_command=isolated_export_identity(adb,gate.SERIAL,gate.PKG,result)
     def command(*args, binary=False):
         return subprocess.check_output(prefix + list(args), text=not binary, stderr=subprocess.PIPE, timeout=40)
     def shell(*args): return command("shell", *args)
@@ -1058,7 +1059,7 @@ public class ShareExternalWriter {
             shell("mv","/sdcard/Download/PocketTodo-notes.zip","/sdcard/Download/share-stale-empty.zip")
         assert not file_paths()
         start();choose_blocks(True);open_save()
-        old_pid = shell("pidof",gate.PKG).strip()
+        old_pid = identity_command("shell","-n","-T","pidof",gate.PKG).strip()
         probes = []
         result["process_loss"] = {"old_pid":old_pid,"absence_probes":probes,
                                   "injection":"CI_APP_UID_SIGKILL_NOT_LMK","stage":"IDENTITY_READ"}
@@ -1066,9 +1067,15 @@ public class ShareExternalWriter {
         # Deterministic CI fault injection, not a low-memory-killer simulation.
         # am kill left API26 alive; do not force-stop and destroy the result route.
         # Signal only the exact disposable app PID after checking name and UID.
-        identity = command("exec-out","run-as",gate.PKG,"cat","/proc/"+old_pid+"/cmdline",binary=True)
-        uid = shell("run-as",gate.PKG,"id","-u").strip()
-        process_status = shell("run-as",gate.PKG,"cat","/proc/"+old_pid+"/status")
+        # Same four read-only identity reads as the export probe: -n -T, DEVNULL, strace-traced,
+        # never retried. A failure keeps its original exception and names the failing read.
+        result["process_loss"]["stage"] = "CMDLINE_READ"
+        identity = identity_command("exec-out","run-as",gate.PKG,"cat","/proc/"+old_pid+"/cmdline",binary=True)
+        result["process_loss"]["stage"] = "UID_READ"
+        uid = identity_command("shell","-n","-T","run-as",gate.PKG,"id","-u").strip()
+        result["process_loss"]["stage"] = "STATUS_READ"
+        process_status = identity_command("shell","-n","-T","run-as",gate.PKG,"cat","/proc/"+old_pid+"/status")
+        result["process_loss"]["stage"] = "IDENTITY_CHECK"
         target = signal_target_identity(old_pid,identity,uid,process_status,gate.PKG)
         result["process_loss"].update(identity=target,uid=uid,uid_fields=target["uid_fields"])
         print("CI_SIGNAL_TARGET "+json.dumps(target),flush=True)
@@ -1105,6 +1112,10 @@ public class ShareExternalWriter {
     except Exception as exc:
         result["error"]=exception_evidence(exc)
         parent["status"]="FAIL"
+        if "process_loss" in result:
+            # One read-only after-the-fact pid read for the failure record. Never a retry.
+            try: result["process_loss"]["pidof_after_failure"]=identity_command("shell","-n","-T","pidof",gate.PKG).strip()
+            except Exception as diagnostic: result["process_loss"]["pidof_after_failure_error"]=exception_evidence(diagnostic)
         try: shot("share-failure.png")
         except Exception as capture: result["screenshot_error"]=repr(capture)
         raise

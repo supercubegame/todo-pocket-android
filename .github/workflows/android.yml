@@ -651,7 +651,7 @@ jobs:
               prefix=[str(adb),"-s",gate.SERIAL]
               result={"status":"FAIL","commit":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],
                   "api":gate.API,"scope":"SYNTHETIC_NATIVE_IMAGE_MULTIPAGE_SAF_WITH_PROCESS_LOSS_NOT_RECEIVER",
-                  "labels":[],"outputs":{},"process_loss":{},"process_stops":[],"process_query_traces":[],"release_ready":False}
+                  "labels":[],"outputs":{},"process_loss":{},"process_stops":[],"process_query_traces":[],"infra_retries":[],"release_ready":False}
               stop_runner=isolated_stop_runner(adb,gate.SERIAL,gate.PKG,result["process_query_traces"])
               identity_command=isolated_export_identity(adb,gate.SERIAL,gate.PKG,result)
               serial=0
@@ -1037,6 +1037,7 @@ jobs:
           finally:
             result.update(elapsed_seconds=round(time.monotonic()-started,3),stages=calls)
             if Path('export-native.json').exists():result['native_image_pages']=json.loads(Path('export-native.json').read_text())
+            result["infra_retries"]=[{"source":"stop_verified","infra_retries":stop["infra_retries"],"transport_255":stop["transport_255"],"probes":stop["probes"],"release_ready":stop["release_ready"]} for stop in result["process_stops"] if stop.get("infra_retries",0)]
             Path('export-probe.json').write_text(json.dumps(result,indent=2)+'\n')
             if Path('emulator.log').exists():
               Path('export-probe-emulator.log').write_bytes(Path('emulator.log').read_bytes())

@@ -680,7 +680,7 @@ def foreground_selftest():
     block = source.split("def foreground_record", 1)[1].split("def foreground_selftest", 1)[0]
     need("shell(" not in block and "input" not in block and "tap" not in block.lower(),
          "FOREGROUND_RECORD_READ_ONLY")
-    flow = inspect.getsource(android)
+    flow = inspect.getsource(android) + inspect.getsource(find_control)
     def wired(source):
         return (source.count('foreground_now(current, "control_missing")') == 1 and
                 source.count('foreground_now(nodes(), "after_start")') == 1 and
@@ -750,7 +750,7 @@ def ime_guard_selftest():
     for i in range(IME_GUARD_LIMIT + 3):
         ime_guard_record(result, "p%d" % i, True, "hide_then_tap", False)
     need(len(result["ime_guard"]) == IME_GUARD_LIMIT and result.get("ime_guard_truncated") is True, "IME_RECORD_BOUNDED")
-    flow = inspect.getsource(android)
+    flow = inspect.getsource(android) + inspect.getsource(find_control)
     for shown in (True, False, None):
         need(ime_find_plan(field, shown, False) == "raise" and ime_find_plan(button, shown, True) == "raise",
              "IME_FIND_PLAN_TEXT_FIELD_AND_SECOND_TRY_RAISE")
@@ -776,6 +776,109 @@ def ime_guard_selftest():
         need(mutant != flow and not wired(mutant), "IME_MUTANT_SURVIVED")
     need(flow.count('"keyevent"') == 1 and "keyevent\", \"66" not in flow and "keyevent\", \"67" not in flow, "IME_ONLY_BACK_KEY")
     print("UPGRADE_IME_GUARD_CONTROLS parse 6 plan 7 find_plan 11 bounded 1 wiring 2 mutants 5; HOST_ONLY_NOT_DEVICE", flush=True)
+
+
+SCROLL_FORWARD_LIMIT = 4
+SCROLL_BACK_LIMIT = 6
+SCROLL_SWIPE_LIMIT = SCROLL_FORWARD_LIMIT + SCROLL_BACK_LIMIT
+SCROLL_SETTLE_SECONDS = 3
+SWIPE_MS = 300
+SCROLL_RECORD_LIMIT = 40
+BOUNDS_PATTERN = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+
+
+def scroll_containers(attribs):
+    """App-owned scrollable containers visible in the dump, largest first. Read-only."""
+    rows = []
+    for item in attribs:
+        if item.get("package") != PACKAGE or item.get("scrollable") != "true" or item.get("enabled") != "true":
+            continue
+        match = BOUNDS_PATTERN.fullmatch(item.get("bounds", ""))
+        if match is None:
+            continue
+        left, top, right, bottom = map(int, match.groups())
+        if right - left < 40 or bottom - top < 120:
+            continue
+        rows.append(dict(bounds=(left, top, right, bottom), area=(right - left) * (bottom - top)))
+    rows.sort(key=lambda row: (-row["area"], row["bounds"]))
+    return rows
+
+
+def scroll_find_plan(containers, swipes_done):
+    """Pure decision for a control missing from the dump. The dump lists only what is on screen, so a control
+    below (or above) the fold of a scrollable form is absent, not broken. Forward first, then back past the start."""
+    if not containers or swipes_done >= SCROLL_SWIPE_LIMIT:
+        return "raise"
+    return "swipe_forward" if swipes_done < SCROLL_FORWARD_LIMIT else "swipe_back"
+
+
+def swipe_args(bounds, plan):
+    """Vertical drag strictly inside the container: from 3/4 to 1/4 of its height to scroll forward."""
+    left, top, right, bottom = bounds
+    height = bottom - top
+    x = (left + right) // 2
+    low, high = top + height // 4, top + height * 3 // 4
+    y1, y2 = (high, low) if plan == "swipe_forward" else (low, high)
+    return x, y1, x, y2, SWIPE_MS
+
+
+def scroll_record(result, attrs, plan, bounds, number, found):
+    rows = result.setdefault("scroll_swipes", [])
+    row = dict(control=repr(attrs)[:160], plan=plan, bounds=list(bounds), swipe_no=number, found_after=found)
+    if len(rows) < SCROLL_RECORD_LIMIT:
+        rows.append(row)
+    else:
+        result["scroll_swipes_truncated"] = True
+    return row
+
+
+def find_control(attrs, nodes, shell, hide_ime, foreground_now, record_swipe, clock, sleep):
+    """Locate exactly one control. Order: poll; if the keyboard is known shown, hide it once; if an app scrollable
+    is on screen, swipe inside it (bounded, forward then back) and look again. Every give-up says how many swipes."""
+    attrs = dict(attrs)
+    pattern = attrs.pop("content-desc-regex", None)
+    tried = False
+    swipes = 0
+    shown = None
+    containers = []
+    def poll(seconds):
+        deadline = clock() + seconds
+        current = []
+        while clock() < deadline:
+            current = nodes()
+            found = [n for n in current if all(n.get(k) == v for k, v in attrs.items()) and
+                     (pattern is None or re.fullmatch(pattern, n.get("content-desc", "")) is not None)]
+            need(len(found) <= 1, "AMBIGUOUS_UPGRADE_CONTROL")
+            if found:
+                return found[0], current
+            sleep(.25)
+        return None, current
+    node, current = poll(20)
+    while node is None:
+        shown = ime_shown(shell("dumpsys", "input_method"))
+        plan = ime_find_plan(attrs.get("class"), shown, tried)
+        if plan == "hide_then_retry":
+            hide_ime("before_find_retry", shown, plan)
+            tried = True
+            node, current = poll(20)
+            continue
+        containers = scroll_containers([n.attrib for n in current])
+        move = scroll_find_plan(containers, swipes)
+        if move == "raise":
+            break
+        shell("input", "swipe", *map(str, swipe_args(containers[0]["bounds"], move)))
+        swipes += 1
+        node, current = poll(SCROLL_SETTLE_SECONDS)
+        record_swipe(attrs, move, containers[0]["bounds"], swipes, node is not None)
+    if node is not None:
+        return node
+    seen = foreground_now(current, "control_missing")
+    raise AssertionError("UPGRADE_CONTROL_MISSING: " + repr(attrs) +
+                         " ime_shown=" + repr(shown) + " find_retry_tried=" + repr(tried) +
+                         " swipes=" + repr(swipes) + " scroll_containers=" + repr(len(containers)) +
+                         " foreground=" + repr(seen) +
+                         " actual=" + repr([n.attrib for n in current]))
+
 
 
 def freeze_old():
@@ -1041,30 +1144,8 @@ def android():
             ime_guard_record(result, phase, shown, plan, hidden_after)
             need(hidden_after, "IME_HIDE_FAILED")
         def find(**attrs):
-            pattern = attrs.pop("content-desc-regex", None)
-            tried = False
-            while True:
-                deadline = time.monotonic() + 20
-                current = []
-                while time.monotonic() < deadline:
-                    current = nodes()
-                    found = [n for n in current if all(n.get(k) == v for k, v in attrs.items()) and
-                             (pattern is None or re.fullmatch(pattern, n.get("content-desc", "")) is not None)]
-                    need(len(found) <= 1, "AMBIGUOUS_UPGRADE_CONTROL")
-                    if found:
-                        return found[0]
-                    time.sleep(.25)
-                shown = ime_shown(shell("dumpsys", "input_method"))
-                plan = ime_find_plan(attrs.get("class"), shown, tried)
-                if plan != "hide_then_retry":
-                    break
-                hide_ime("before_find_retry", shown, plan)
-                tried = True
-            seen = foreground_now(current, "control_missing")
-            raise AssertionError("UPGRADE_CONTROL_MISSING: " + repr(attrs) +
-                                 " ime_shown=" + repr(shown) + " find_retry_tried=" + repr(tried) +
-                                 " foreground=" + repr(seen) +
-                                 " actual=" + repr([n.attrib for n in current]))
+            return find_control(attrs, nodes, shell, hide_ime, foreground_now,
+                                lambda *record: scroll_record(result, *record), time.monotonic, time.sleep)
         def click(node):
             need(node.get("package") == PACKAGE and node.get("enabled") == "true", "UNSAFE_UI_TARGET")
             if node.get("class") == "android.widget.Button":
@@ -1805,9 +1886,150 @@ def legacy_field_seed_host_selftest():
     print("FIELD_SEED_HOST legacy_pattern_failed=1 revised_pattern_passed=1 actual_tags=1 bare_uuid_rejected=1 close_path=1; UI_DOUBLE_NOT_ANDROID")
 
 
+class ScrollDouble:
+    """UI double shaped like the #820 field form: a scrollable container whose create button is below the fold.
+    The dump lists visible nodes only, clipped to the container. Not Android."""
+    def __init__(self, scrollable=True, offset=0, ime=False, package=None, foreign=False):
+        self.container = (0, 185, 320, 578); self.scrollable = scrollable; self.offset = offset
+        self.ime = ime; self.package = package or PACKAGE; self.foreign = foreign; self.clock = 0.0
+        self.content_end = 660
+        self.controls = [("field-name", "android.widget.EditText", 200, 240), ("type-multi", "android.widget.Button", 562, 600),
+                         ("field-create", "android.widget.Button", 610, 650)]
+        self.ime_covers = set(); self.events = []; self.hides = 0
+    max_offset = property(lambda self: max(0, self.content_end - self.container[3]))
+    def nodes(self):
+        import xml.etree.ElementTree as ET
+        l, t, r, b = self.container
+        out = []
+        if self.scrollable:
+            out.append(ET.Element("node", {"package": ("com.other.app" if self.foreign else self.package), "enabled": "true",
+                                           "scrollable": "true", "class": "android.widget.ScrollView", "bounds": "[%d,%d][%d,%d]" % self.container}))
+        for desc, cls, top, bot in self.controls:
+            if self.ime and desc in self.ime_covers:
+                continue
+            a, c = max(t, top - self.offset), min(b, bot - self.offset)
+            if c > a:
+                out.append(ET.Element("node", {"package": self.package, "enabled": "true", "class": cls, "content-desc": desc,
+                                               "bounds": "[%d,%d][%d,%d]" % (l, a, r, c)}))
+        return out
+    def shell(self, *args):
+        if args[:2] == ("dumpsys", "input_method"):
+            return "mInputShown=" + ("true" if self.ime else "false")
+        if args[:2] == ("input", "swipe"):
+            x1, y1, x2, y2, dur = map(int, args[2:7]); l, t, r, b = self.container
+            need(l < x1 < r and x1 == x2 and t <= y1 <= b and t <= y2 <= b and y1 != y2 and dur >= 100, "SWIPE_OUTSIDE_CONTAINER")
+            self.offset = min(self.max_offset, max(0, self.offset + (y1 - y2))); self.events.append(("swipe", y1, y2)); return ""
+        raise AssertionError("UNEXPECTED_SHELL " + repr(args))
+    def hide(self, phase, shown, plan):
+        self.hides += 1; self.ime = False
+    def run(self, desc, find_fn=None, **extra):
+        result = {}
+        attrs = {"package": PACKAGE, "enabled": "true", "content-desc": desc}; attrs.update(extra)
+        def sleep(s): self.clock += s
+        return (find_fn or find_control)(attrs, self.nodes, self.shell, self.hide, lambda cur, ph: dict(phase=ph),
+                                         lambda *record: scroll_record(result, *record), lambda: self.clock, sleep), result
+
+
+def scroll_find_selftest():
+    kinds = lambda **kw: dict(package=PACKAGE, enabled="true", scrollable="true", bounds="[0,185][320,578]", **kw)
+    rows = scroll_containers([kinds(), dict(kinds(), package="com.other.app"), dict(kinds(), scrollable="false"),
+                              dict(kinds(), bounds="[0,0][30,500]"), dict(kinds(), bounds="[0,0][320,60]"), dict(kinds(), bounds="junk"),
+                              dict(kinds(), enabled="false"), dict(kinds(), bounds="[0,100][320,300]")])
+    need([r["bounds"] for r in rows] == [(0, 185, 320, 578), (0, 100, 320, 300)], "SCROLL_CONTAINER_FILTER_AND_ORDER")
+    need(scroll_find_plan([], 0) == "raise" and scroll_find_plan(rows, 0) == "swipe_forward" and
+         scroll_find_plan(rows, SCROLL_FORWARD_LIMIT - 1) == "swipe_forward" and scroll_find_plan(rows, SCROLL_FORWARD_LIMIT) == "swipe_back" and
+         scroll_find_plan(rows, SCROLL_SWIPE_LIMIT - 1) == "swipe_back" and scroll_find_plan(rows, SCROLL_SWIPE_LIMIT) == "raise", "SCROLL_PLAN_TABLE")
+    need(SCROLL_SWIPE_LIMIT == SCROLL_FORWARD_LIMIT + SCROLL_BACK_LIMIT == 10 and SCROLL_SETTLE_SECONDS * SCROLL_SWIPE_LIMIT <= 40, "SCROLL_BUDGET_COUPLING")
+    x, y1, x2, y2, ms = swipe_args((0, 185, 320, 578), "swipe_forward")
+    bx, by1, bx2, by2, _ = swipe_args((0, 185, 320, 578), "swipe_back")
+    need(x == x2 == bx == bx2 == 160 and 185 < y2 < y1 < 578 and by1 == y2 and by2 == y1 and ms == SWIPE_MS, "SWIPE_GEOMETRY_INSIDE_CONTAINER")
+    positives = 0
+    # a. below the fold: one forward swipe, no tap, recorded, well under the 20s poll
+    dev = ScrollDouble(); need(not [n for n in dev.nodes() if n.get("content-desc") == "field-create"], "DOUBLE_SHOWS_BUTTON_AT_TOP")
+    node, rec = dev.run("field-create")
+    need(node.get("content-desc") == "field-create" and [e[0] for e in dev.events] == ["swipe"] and dev.events[0][1] > dev.events[0][2], "SCROLL_FORWARD_FINDS_BELOW_FOLD")
+    need(len(rec["scroll_swipes"]) == 1 and rec["scroll_swipes"][0]["found_after"] is True and rec["scroll_swipes"][0]["swipe_no"] == 1, "SCROLL_RECORD_WRITTEN")
+    positives += 1
+    # b. already visible: zero swipes
+    dev = ScrollDouble(); node, rec = dev.run("field-name")
+    need(node is not None and dev.events == [] and "scroll_swipes" not in rec and dev.clock == 0.0, "VISIBLE_CONTROL_NEVER_SWIPES")
+    positives += 1
+    # c. above the fold after earlier scrolling: forward passes fail, then back finds it
+    dev = ScrollDouble(offset=82); need(not [n for n in dev.nodes() if n.get("content-desc") == "field-name"], "DOUBLE_HIDES_ABOVE_FOLD")
+    node, rec = dev.run("field-name")
+    need(node.get("content-desc") == "field-name" and len(dev.events) == SCROLL_FORWARD_LIMIT + 1 and dev.events[-1][1] < dev.events[-1][2] and
+         rec["scroll_swipes"][-1]["plan"] == "swipe_back", "SCROLL_BACK_FINDS_ABOVE_FOLD")
+    positives += 1
+    # d. keyboard first, then no swipe when hiding it reveals the control
+    dev = ScrollDouble(ime=True); dev.ime_covers = {"field-create"}; dev.controls[2] = ("field-create", "android.widget.Button", 400, 440)
+    node, rec = dev.run("field-create", **{"class": "android.widget.Button"})
+    need(node is not None and dev.hides == 1 and dev.events == [], "IME_HIDE_BEFORE_SCROLL")
+    positives += 1
+    def refused(dev, desc, reason_parts, swipes, fn=None, **extra):
+        try: dev.run(desc, find_fn=fn, **extra)
+        except AssertionError as exc:
+            text = str(exc)
+            need(text.startswith("UPGRADE_CONTROL_MISSING") and all(part in text for part in reason_parts), "WRONG_REFUSAL: " + text[:200])
+            need(len(dev.events) == swipes, "REFUSAL_SWIPE_COUNT")
+            return text
+        raise AssertionError("MISSING_CONTROL_NOT_REFUSED")
+    negatives = 0
+    # e. absent everywhere: bounded swipes, count written into the failure
+    dev = ScrollDouble(); refused(dev, "field-nope", ["swipes=10", "scroll_containers=1", "ime_shown=False"], SCROLL_SWIPE_LIMIT); negatives += 1
+    # f. nothing scrollable: no swipe at all
+    dev = ScrollDouble(scrollable=False); refused(dev, "field-create", ["swipes=0", "scroll_containers=0"], 0); negatives += 1
+    # g. scrollable owned by another package is never swiped
+    dev = ScrollDouble(foreign=True); refused(dev, "field-create", ["swipes=0", "scroll_containers=0"], 0); negatives += 1
+    # h. two matches stay a hard error, not a swipe
+    dev = ScrollDouble(); dev.controls.append(("field-create", "android.widget.Button", 300, 340)); dev.controls.append(("field-create", "android.widget.Button", 350, 380))
+    try: dev.run("field-create")
+    except AssertionError as exc: need(str(exc) == "AMBIGUOUS_UPGRADE_CONTROL" and dev.events == [], "AMBIGUOUS_REFUSAL"); negatives += 1
+    else: raise AssertionError("AMBIGUOUS_NOT_REFUSED")
+    flood = {}
+    for i in range(SCROLL_RECORD_LIMIT + 3): scroll_record(flood, {"i": i}, "swipe_forward", (0, 0, 1, 1), i, False)
+    need(len(flood["scroll_swipes"]) == SCROLL_RECORD_LIMIT and flood.get("scroll_swipes_truncated") is True, "SCROLL_RECORD_BOUNDED")
+    # wiring: the real android() flow routes find() through find_control, once
+    flow = inspect.getsource(android)
+    need(flow.count("find_control(attrs, nodes, shell, hide_ime, foreground_now,") == 1 and "def find(**attrs):\n            return find_control(" in flow, "FIND_ROUTES_THROUGH_FIND_CONTROL")
+    need('"swipe"' in inspect.getsource(find_control) and inspect.getsource(find_control).count('shell("input", "swipe"') == 1, "SWIPE_ONLY_IN_FIND_CONTROL")
+    need(flow.count('"swipe"') == 0 and flow.count('"input", "tap"') == 1, "NO_OTHER_SWIPE_OR_EXTRA_TAP_IN_FLOW")
+    # mutants: each rewrites one function, runs the SAME cases, and must be caught
+    def build(fn_name, old, new):
+        sources = {n: inspect.getsource(globals()[n]) for n in ("find_control", "scroll_find_plan", "swipe_args")}
+        need(old in sources[fn_name], "MUTANT_ANCHOR_MISSING: " + old)
+        sources[fn_name] = sources[fn_name].replace(old, new)
+        need(sources[fn_name] != inspect.getsource(globals()[fn_name]), "MUTANT_NOT_APPLIED")
+        ns = dict(globals()); exec("\n".join(sources.values()), ns); return ns["find_control"]
+    def caught(mutant):
+        try:
+            dev = ScrollDouble(); node, rec = dev.run("field-create", find_fn=mutant)
+            need(len(dev.events) == 1 and rec.get("scroll_swipes", [{}])[0].get("found_after") is True, "MUTANT_WRONG_SWIPES")
+            dev = ScrollDouble(); refused(dev, "field-nope", ["swipes=10", "scroll_containers=1"], SCROLL_SWIPE_LIMIT, mutant)
+            dev = ScrollDouble(scrollable=False); refused(dev, "field-create", ["swipes=0", "scroll_containers=0"], 0, mutant)
+            dev = ScrollDouble(offset=82); dev.run("field-name", find_fn=mutant)
+            need(len(dev.events) == SCROLL_FORWARD_LIMIT + 1, "MUTANT_WRONG_BACK_COUNT")
+        except AssertionError:
+            return True
+        return False
+    witnesses = 0
+    for fn_name, old, new in (("find_control", "move = scroll_find_plan(containers, swipes)", 'move = "raise"'),
+                              ("find_control", 'shell("input", "swipe", *map(str, swipe_args(containers[0]["bounds"], move)))', "pass"),
+                              ("find_control", '" swipes=" + repr(swipes) + ', ""),
+                              ("find_control", "containers = scroll_containers([n.attrib for n in current])", "containers = containers"),
+                              ("scroll_find_plan", '"swipe_forward" if swipes_done < SCROLL_FORWARD_LIMIT else "swipe_back"', '"swipe_back" if swipes_done < SCROLL_FORWARD_LIMIT else "swipe_forward"'),
+                              ("scroll_find_plan", "swipes_done >= SCROLL_SWIPE_LIMIT", "swipes_done >= SCROLL_SWIPE_LIMIT + 3"),
+                              ("swipe_args", "x = (left + right) // 2", "x = right + 5"),
+                              ("swipe_args", "y1, y2 = (high, low) if", "y1, y2 = (low, high) if")):
+        need(caught(build(fn_name, old, new)), "SCROLL_MUTANT_SURVIVED: " + old[:60]); witnesses += 1
+    # mutants that must NOT be needed: the unmutated finder passes every case above (control run)
+    need(not caught(find_control), "SCROLL_CONTROL_RUN_FAILED")
+    print("UPGRADE_SCROLL_FIND_CONTROLS positive %d negative %d mutants %d (swipe-less == fix819 behaviour); #820 shape: create button below fold; HOST_ONLY_NOT_DEVICE" % (positives, negatives, witnesses), flush=True)
+
+
 def selftest():
     foreground_selftest()
     ime_guard_selftest()
+    scroll_find_selftest()
     settings_overlay_selftest()
     legacy_field_seed_host_selftest()
     ledger_ui_helper_selftest()

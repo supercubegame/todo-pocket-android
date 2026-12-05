@@ -1367,6 +1367,78 @@ def shared_baseline_wiring(jobs):
     need(sum(x.strip()=='run: python3 tools/verify_upgrade.py build-old' for v in jobs.values() for x in v)==1,'OLD_BUILD_NOT_UNIQUE')
 
 
+def upgrade_only_contract(text):
+    """The diagnostic switch may only skip device tests and publication, never weaken the full path.
+
+    Every line that reads the switch is enumerated here; a new reader or a removed gate is a red.
+    """
+    jobs = {}
+    current = None
+    for line in text.split("jobs:\n", 1)[1].splitlines():
+        if re.fullmatch(r"  [a-z_]+:", line):
+            current = line.strip()[:-1]
+            jobs[current] = []
+        elif current is not None:
+            jobs[current].append(line)
+    head = text.split("jobs:\n", 1)[0].splitlines()
+    need(head.count("      upgrade_only:") == 1 and "        type: boolean" in head and "        default: false" in head,
+         "UPGRADE_ONLY_INPUT")
+    readers = [(name, line) for name, lines in jobs.items() for line in lines if "inputs.upgrade_only" in line]
+    gate = "github.event.inputs.upgrade_only != 'true'"
+    expected = [
+        ("export_probe", "    if: github.event_name != 'pull_request' && " + gate),
+        ("export_feedback", "    if: always() && github.event_name != 'pull_request' && " + gate),
+        ("database", "        if: " + gate),
+        ("database", "        if: matrix.api == 34 && " + gate),
+        ("database", "        if: matrix.api == 34 && github.event.inputs.upgrade_only == 'true'"),
+        ("report", "    if: always() && github.event_name != 'pull_request' && " + gate),
+    ]
+    need(readers == expected, "UPGRADE_ONLY_READERS_NOT_EXACT")
+    chunks = []
+    for line in jobs["database"]:
+        if line.startswith("      - "):
+            chunks.append((line, []))
+        if chunks:
+            chunks[-1][1].append(line)
+    def step(prefix):
+        found = [v for k, v in chunks if k.startswith(prefix)]
+        need(len(found) == 1, "UPGRADE_ONLY_STEP_MISSING_OR_DUPLICATE")
+        return found[0]
+    device = step("      - name: Database, semantic backups")
+    need(device[1] == "        if: " + gate and "        run: |" in device, "UPGRADE_ONLY_DEVICE_STEP_NOT_GATED")
+    full = step("      - name: Package tested API34 preview candidate")
+    diag = step("      - name: Package UNTESTED API34 upgrade-only candidate")
+    need(full[1] == "        if: matrix.api == 34 && " + gate and
+         diag[1] == "        if: matrix.api == 34 && github.event.inputs.upgrade_only == 'true'", "UPGRADE_ONLY_PACKAGE_NOT_EXCLUSIVE")
+    full_text, diag_text = "\n".join(full[2:]), "\n".join(diag[2:])
+    for needle in ("native['status']=='PASS'", "device['checks']=={'seed':155,'reopen':25}",
+                   "native['release_ready'] is False and device['release_ready'] is False",
+                   "'exact_binary_device_api':34"):
+        need(needle in full_text and needle not in diag_text, "UPGRADE_ONLY_FULL_ASSERTS_LOST")
+    absent = "          assert not Path('native-ui/native-result.json').exists() and not Path('device-result.json').exists(),'upgrade-only must not carry database device results'"
+    need(absent in diag, "UPGRADE_ONLY_RESULTS_NOT_REFUSED")
+    for needle in ("'database_device_tested':False", "'upgrade_only_diagnostic':True", "'exact_binary_device_api':None",
+                   "'release_ready':False,'durable_upgrade_ready':False}"):
+        need(needle in diag_text, "UPGRADE_ONLY_NOT_MARKED_DIAGNOSTIC")
+    # Everything else must be byte-identical to the tested path: derive the diagnostic body from the full body.
+    lines_full = full_text.splitlines()
+    derived = []
+    for line in lines_full:
+        if line.startswith(("          native=json.loads", "          device=json.loads", "          assert native['status']", "          assert device['status']", "          assert native['release_ready']")):
+            continue
+        derived.append(line)
+    pos = derived.index("          apks=list(Path('build/outputs/apk/debug').glob('*.apk'))")
+    derived.insert(pos, absent)
+    derived = "\n".join(derived)
+    derived = derived.replace("'exact_binary_device_api':34,", "'exact_binary_device_api':None,'database_device_tested':False,'upgrade_only_diagnostic':True,")
+    derived = derived.replace("'口袋待办 v1.2 阶段开发预览", "'诊断专用：未经过数据库与原生界面设备测试，仅用于覆盖升级验证，不得安装给用户。\\n口袋待办 v1.2 阶段开发预览")
+    need(derived == diag_text, "UPGRADE_ONLY_PACKAGE_DIVERGED")
+    upload = [v for k, v in chunks if "uses: actions/upload-artifact" in k and "          name: internal-preview-candidate" in v]
+    need(len(upload) == 1 and upload[0][1] == "        if: matrix.api == 34", "UPGRADE_ONLY_CANDIDATE_UPLOAD_GATED")
+    for job in ("core", "upgrade_baseline", "upgrade"):
+        need(not any("upgrade_only" in line for line in jobs[job]), "UPGRADE_ONLY_MAY_NOT_TOUCH_" + job.upper())
+
+
 def workflow_contract(text):
     """Canonical job/step layout only; separate from the stages it guards."""
     jobs = {}
@@ -1415,6 +1487,7 @@ def workflow_contract(text):
         need(len(cleanup) == 1 and lines[cleanup[0] - 1] == "        if: always()",
              "SIGNING_CLEANUP_NOT_ALWAYS")
     shared_baseline_wiring(jobs)
+    upgrade_only_contract(text)
     need("        run: python3 tools/verify_upgrade.py android" in jobs["upgrade"],
          "ANDROID_UPGRADE_CALLER_MISSING")
     need("        run: python3 tools/verify_upgrade.py report" in jobs["report"],
@@ -1517,6 +1590,22 @@ def workflow_selftest():
         ('          path: baseline-source-proof','          path: wrong-proof'),
         ('            baseline-module-seed.json','            unknown-proof.json'),
         ('        run: python3 tools/verify_baseline_modules.py use','        run: true'),
+    ])
+    variants.extend([
+        ("      - name: Database, semantic backups and actual native UI interactions\n        if: github.event.inputs.upgrade_only != 'true'\n", "      - name: Database, semantic backups and actual native UI interactions\n"),
+        ("        if: matrix.api == 34 && github.event.inputs.upgrade_only != 'true'\n", "        if: matrix.api == 34\n"),
+        ("        if: matrix.api == 34 && github.event.inputs.upgrade_only == 'true'\n", "        if: matrix.api == 34 && github.event.inputs.upgrade_only != 'true'\n"),
+        ("    if: always() && github.event_name != 'pull_request' && github.event.inputs.upgrade_only != 'true'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: write\n      actions: read\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093\n        with:\n          path: collected", "    if: always() && github.event_name != 'pull_request'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: write\n      actions: read\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093\n        with:\n          path: collected"),
+        ("    needs: core\n    if: github.event_name != 'pull_request' && github.event.inputs.upgrade_only != 'true'\n", "    needs: core\n    if: github.event_name != 'pull_request'\n"),
+        ("          assert not Path('native-ui/native-result.json').exists() and not Path('device-result.json').exists(),'upgrade-only must not carry database device results'\n", ""),
+        ("'database_device_tested':False,", ""),
+        ("'upgrade_only_diagnostic':True,", "'upgrade_only_diagnostic':False,"),
+        ("          assert native['status']=='PASS' and native['count']==len(native['checks']) and native['count']>=164\n", ""),
+        ("          assert device['status']=='PASS' and device['checks']=={'seed':155,'reopen':25}\n", "          assert device['status']=='PASS'\n"),
+        ("          sha256sum -c tested-apk.sha256\n          python3 - <<'PY'\n          import hashlib,json,os,re,shutil,subprocess\n          from pathlib import Path\n          assert not Path", "          python3 - <<'PY'\n          import hashlib,json,os,re,shutil,subprocess\n          from pathlib import Path\n          assert not Path"),
+        ("        type: boolean\n        default: false\n", "        type: boolean\n        default: true\n"),
+        ("    needs: [core, database]\n    if: github.event_name != 'pull_request'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 35\n    outputs:", "    needs: [core, database]\n    if: github.event_name != 'pull_request' && github.event.inputs.upgrade_only != 'true'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 35\n    outputs:"),
+        ("      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        if: matrix.api == 34\n        with:\n          name: internal-preview-candidate", "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        if: matrix.api == 34 && github.event.inputs.upgrade_only != 'true'\n        with:\n          name: internal-preview-candidate"),
     ])
     for old, new in variants:
         need(old in text, "WORKFLOW_MUTATION_NOT_APPLIED")

@@ -5,6 +5,11 @@ on:
   pull_request:
     branches: [main, feature/v1.1-edit-backup]
   workflow_dispatch:
+    inputs:
+      upgrade_only:
+        description: 'Diagnostic only: build both APKs and run only the overwrite-upgrade device verification; skips database device tests, exports and the report. Never acceptance.'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -239,7 +244,7 @@ jobs:
           if-no-files-found: error
   export_probe:
     needs: core
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event.inputs.upgrade_only != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1121,7 +1126,7 @@ jobs:
           if-no-files-found: error
   export_feedback:
     needs: export_probe
-    if: always() && github.event_name != 'pull_request'
+    if: always() && github.event_name != 'pull_request' && github.event.inputs.upgrade_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -1287,11 +1292,12 @@ jobs:
           set -euo pipefail
           sha256sum build/outputs/apk/debug/*.apk > tested-apk.sha256
       - name: Database, semantic backups and actual native UI interactions
+        if: github.event.inputs.upgrade_only != 'true'
         run: |
           set -euo pipefail
           python3 tools/verify_schema3.py android 2>&1 | tee ui.log
       - name: Package tested API34 preview candidate, not full V1.2
-        if: matrix.api == 34
+        if: matrix.api == 34 && github.event.inputs.upgrade_only != 'true'
         run: |
           set -euo pipefail
           sha256sum -c tested-apk.sha256
@@ -1328,6 +1334,42 @@ jobs:
           meta={'commit':os.environ['GITHUB_SHA'],'run_id':os.environ['GITHUB_RUN_ID'],'run_attempt':os.environ['GITHUB_RUN_ATTEMPT'],'apk':name,'sha256':digest,'bytes':target.stat().st_size,'certificate_sha256':certs[0],'package':'com.supercubegame.pockettodo.v12.preview','version_name':'1.2','version_code':3,'exact_binary_device_api':34,'release_ready':False,'durable_upgrade_ready':False}
           (folder/'preview.json').write_text(json.dumps(meta,indent=2)+'\n')
           (folder/'README.txt').write_text('口袋待办 v1.2 阶段开发预览，不是完整正式版。\n与旧版隔离安装；仅用于试用，请先备份。\n固定预览签名；覆盖安装仅验证过同一固定密钥重建的旧源码，不代表兼容此前临时签名包。请勿为安装直接卸载有数据的旧预览；先导出完整备份。\n完整备份包含私有内容、原图与元数据，未加密。私有图片标记不是加密，分享过滤尚未实现。\n已接通待办、活动、打卡历史、日期账目、多笔记、PNG/JPEG导入、图片说明和私有标记、备份确认恢复。\n裁剪遮挡、PDF/图片/Markdown分享、应用目录与字段完整UI、恢复撤销、搜索模板日程、稳定签名和真机验收尚未完成。\n不含账号、网络权限或遥测。不要输入无法承担丢失风险的重要数据。\n此APK是API34实际测试过的同一字节；API26测试同源码的独立构建。源码和摘要见preview.json、SHA256SUMS.txt。\n下载Actions产物需要GitHub登录；压缩包解压后安装.apk，不要安装测试instrumentation包。\n',encoding='utf-8')
+          print('PREVIEW_CANDIDATE '+json.dumps(meta))
+          PY
+      - name: Package UNTESTED API34 upgrade-only candidate, diagnostic
+        if: matrix.api == 34 && github.event.inputs.upgrade_only == 'true'
+        run: |
+          set -euo pipefail
+          sha256sum -c tested-apk.sha256
+          python3 - <<'PY'
+          import hashlib,json,os,re,shutil,subprocess
+          from pathlib import Path
+          assert not Path('native-ui/native-result.json').exists() and not Path('device-result.json').exists(),'upgrade-only must not carry database device results'
+          apks=list(Path('build/outputs/apk/debug').glob('*.apk'))
+          assert len(apks)==1
+          source=apks[0];tools=Path(os.environ['ANDROID_HOME'])/'build-tools/35.0.0'
+          def output(args):return subprocess.check_output(list(map(str,args)),text=True)
+          package=output([tools/'aapt','dump','badging',source])
+          permissions=output([tools/'aapt','dump','permissions',source])
+          signature=output([tools/'apksigner','verify','--verbose','--print-certs',source])
+          assert "name='com.supercubegame.pockettodo.v12.preview'" in package
+          assert "versionCode='3'" in package and "versionName='1.2'" in package and "sdkVersion:'26'" in package
+          assert 'uses-permission:' not in permissions
+          certs=re.findall(r'^Signer #1 certificate SHA-256 digest: ([0-9a-f]+)$',signature,re.M)
+          assert len(certs)==1 and len(certs[0])==64
+          signing=json.loads((Path(os.environ['POCKET_SIGNING_DIR'])/'credentials.json').read_text())
+          assert certs[0]==signing['certificate'],'fixed preview certificate mismatch'
+          folder=Path('preview-candidate');folder.mkdir()
+          name='PocketTodo-v1.2-preview-'+os.environ['GITHUB_SHA'][:12]+'.apk'
+          target=folder/name;shutil.copyfile(source,target)
+          assert target.read_bytes()==source.read_bytes()
+          digest=hashlib.sha256(target.read_bytes()).hexdigest()
+          (folder/'SHA256SUMS.txt').write_text(digest+'  '+name+'\n')
+          (folder/'signature.txt').write_text(signature)
+          (folder/'package.txt').write_text(package+'\n'+permissions)
+          meta={'commit':os.environ['GITHUB_SHA'],'run_id':os.environ['GITHUB_RUN_ID'],'run_attempt':os.environ['GITHUB_RUN_ATTEMPT'],'apk':name,'sha256':digest,'bytes':target.stat().st_size,'certificate_sha256':certs[0],'package':'com.supercubegame.pockettodo.v12.preview','version_name':'1.2','version_code':3,'exact_binary_device_api':None,'database_device_tested':False,'upgrade_only_diagnostic':True,'release_ready':False,'durable_upgrade_ready':False}
+          (folder/'preview.json').write_text(json.dumps(meta,indent=2)+'\n')
+          (folder/'README.txt').write_text('诊断专用：未经过数据库与原生界面设备测试，仅用于覆盖升级验证，不得安装给用户。\n口袋待办 v1.2 阶段开发预览，不是完整正式版。\n与旧版隔离安装；仅用于试用，请先备份。\n固定预览签名；覆盖安装仅验证过同一固定密钥重建的旧源码，不代表兼容此前临时签名包。请勿为安装直接卸载有数据的旧预览；先导出完整备份。\n完整备份包含私有内容、原图与元数据，未加密。私有图片标记不是加密，分享过滤尚未实现。\n已接通待办、活动、打卡历史、日期账目、多笔记、PNG/JPEG导入、图片说明和私有标记、备份确认恢复。\n裁剪遮挡、PDF/图片/Markdown分享、应用目录与字段完整UI、恢复撤销、搜索模板日程、稳定签名和真机验收尚未完成。\n不含账号、网络权限或遥测。不要输入无法承担丢失风险的重要数据。\n此APK是API34实际测试过的同一字节；API26测试同源码的独立构建。源码和摘要见preview.json、SHA256SUMS.txt。\n下载Actions产物需要GitHub登录；压缩包解压后安装.apk，不要安装测试instrumentation包。\n',encoding='utf-8')
           print('PREVIEW_CANDIDATE '+json.dumps(meta))
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -1500,7 +1542,7 @@ jobs:
           retention-days: 14
   report:
     needs: [core, database, export_probe, export_feedback, upgrade_baseline, upgrade]
-    if: always() && github.event_name != 'pull_request'
+    if: always() && github.event_name != 'pull_request' && github.event.inputs.upgrade_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

@@ -638,6 +638,62 @@ def settings_overlay_selftest():
     print("SETTINGS_MIRROR_HOST 1 positive, "+str(len(mutants))+" structure mutants, 3 old-overlay refusals; real git; NO_GRADLE_NOT_DEPENDENCY_RESOLUTION")
 
 
+FOREGROUND_LIMIT = 40
+FOCUS_PATTERN = re.compile(r"([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)/")
+
+
+def foreground_record(phase, node_packages, focus_text):
+    """Read-only environment record: which packages own the UI before a control is sought.
+
+    This only reads; another package's dialog is evidence, not a target."""
+    packages = sorted({p for p in node_packages if isinstance(p, str) and p})
+    focus = sorted({m for m in FOCUS_PATTERN.findall(focus_text if isinstance(focus_text, str) else "")})
+    return dict(phase=phase, ui_packages=packages, focus_packages=focus,
+                foreign_ui=[p for p in packages if p != PACKAGE])
+
+
+def record_foreground(result, phase, node_packages, focus_text):
+    rows = result.setdefault("foreground", [])
+    row = foreground_record(phase, node_packages, focus_text)
+    if len(rows) < FOREGROUND_LIMIT:
+        rows.append(row)
+    else:
+        result["foreground_truncated"] = True
+    return row
+
+
+def foreground_selftest():
+    result = {}
+    own = record_foreground(result, "start", [PACKAGE, PACKAGE], "mCurrentFocus=Window{1 u0 " + PACKAGE + "/x.Main}")
+    need(own["foreign_ui"] == [] and own["focus_packages"] == [PACKAGE], "FOREGROUND_OWN_PACKAGE")
+    foreign = record_foreground(result, "control_missing", ["com.android.systemui", PACKAGE],
+                                "mCurrentFocus=Window{2 u0 com.google.android.inputmethod.latin/a.B}")
+    need(foreign["foreign_ui"] == ["com.android.systemui"] and
+         foreign["focus_packages"] == ["com.google.android.inputmethod.latin"], "FOREGROUND_FOREIGN_RECORDED")
+    need(record_foreground({}, "x", [None, "", 3], None)["ui_packages"] == [], "FOREGROUND_GARBAGE_TOLERATED")
+    flood = {}
+    for i in range(FOREGROUND_LIMIT + 5):
+        record_foreground(flood, "p%d" % i, [PACKAGE], "")
+    need(len(flood["foreground"]) == FOREGROUND_LIMIT and flood.get("foreground_truncated") is True,
+         "FOREGROUND_BOUNDED_AND_MARKED")
+    source = Path(__file__).read_text()
+    block = source.split("def foreground_record", 1)[1].split("def foreground_selftest", 1)[0]
+    need("shell(" not in block and "input" not in block and "tap" not in block.lower(),
+         "FOREGROUND_RECORD_READ_ONLY")
+    flow = inspect.getsource(android)
+    def wired(source):
+        return (source.count('foreground_now(current, "control_missing")') == 1 and
+                source.count('foreground_now(nodes(), "after_start")') == 1 and
+                source.index('foreground_now(current, "control_missing")') <
+                source.index('raise AssertionError("UPGRADE_CONTROL_MISSING'))
+    need(wired(flow), "FOREGROUND_RECORD_WIRED_INTO_FLOW")
+    for old_call, new_call in (('foreground_now(current, "control_missing")', "{}"),
+                               ('foreground_now(nodes(), "after_start")', "{}")):
+        mutant = flow.replace(old_call, new_call)
+        need(mutant != flow and not wired(mutant), "FOREGROUND_MUTANT_SURVIVED")
+    print("UPGRADE_FOREGROUND_RECORD_CONTROLS 4 positive 1 wiring 2 mutants; read-only; HOST_ONLY_NOT_DEVICE", flush=True)
+
+
 def freeze_old():
     root=Path.cwd();old=root/'upgrade-old';sdk=Path(os.environ['ANDROID_HOME']);cert=json.loads((signing_directory()/'credentials.json').read_text())['certificate']
     def git(*args):return subprocess.check_output(['git','-C',str(old),*args],text=True,timeout=30).strip()
@@ -882,6 +938,13 @@ def android():
         observer = Observer(adb, gate.SERIAL, gate.SDK, out / "observer", result.setdefault("observer", {}))
         def nodes():
             return list(ET.fromstring(observer.dump()).iter("node"))
+        def foreground_now(current, phase):
+            try:
+                focus = "\n".join(line for line in shell("dumpsys", "window").splitlines()
+                                  if "mCurrentFocus" in line or "mFocusedApp" in line)[:2000]
+            except Exception as exc:
+                focus = "FOCUS_READ_FAILED " + type(exc).__name__
+            return record_foreground(result, phase, [n.get("package") for n in current], focus)
         def find(**attrs):
             pattern = attrs.pop("content-desc-regex", None)
             deadline = time.monotonic() + 20
@@ -894,7 +957,9 @@ def android():
                 if found:
                     return found[0]
                 time.sleep(.25)
+            seen = foreground_now(current, "control_missing")
             raise AssertionError("UPGRADE_CONTROL_MISSING: " + repr(attrs) +
+                                 " foreground=" + repr(seen) +
                                  " actual=" + repr([n.attrib for n in current]))
         def click(node):
             need(node.get("package") == PACKAGE and node.get("enabled") == "true", "UNSAFE_UI_TARGET")
@@ -911,6 +976,10 @@ def android():
             find(**{"content-desc": "v12-status", "text": "已保存到本机"})
         def start():
             shell("am", "start", "-W", "-n", PACKAGE + "/com.supercubegame.pockettodo.MainActivity")
+            try:
+                foreground_now(nodes(), "after_start")
+            except Exception as exc:
+                result.setdefault("foreground_errors", []).append(type(exc).__name__)
             ready()
         try:
             observer.start(); start()
@@ -1534,6 +1603,7 @@ def legacy_field_seed_host_selftest():
 
 
 def selftest():
+    foreground_selftest()
     settings_overlay_selftest()
     legacy_field_seed_host_selftest()
     ledger_ui_helper_selftest()

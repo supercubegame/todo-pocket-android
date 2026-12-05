@@ -717,6 +717,15 @@ def ime_guard_plan(node_class, shown):
     return "tap_unknown"
 
 
+def ime_find_plan(node_class, shown, tried):
+    """Pure decision for a control that is missing from the dump. The active-window dump never lists the
+    keyboard, and it clips a ScrollView to the area left above it, so a Button can be absent only because the
+    keyboard covers it. Hide it once and look again; text fields keep the keyboard they need."""
+    if tried or node_class == "android.widget.EditText":
+        return "raise"
+    return "hide_then_retry" if shown is True else "raise"
+
+
 def ime_guard_record(result, phase, shown, plan, hidden_after):
     rows = result.setdefault("ime_guard", [])
     row = dict(phase=phase, shown=shown, plan=plan, hidden_after=hidden_after)
@@ -742,18 +751,31 @@ def ime_guard_selftest():
         ime_guard_record(result, "p%d" % i, True, "hide_then_tap", False)
     need(len(result["ime_guard"]) == IME_GUARD_LIMIT and result.get("ime_guard_truncated") is True, "IME_RECORD_BOUNDED")
     flow = inspect.getsource(android)
+    for shown in (True, False, None):
+        need(ime_find_plan(field, shown, False) == "raise" and ime_find_plan(button, shown, True) == "raise",
+             "IME_FIND_PLAN_TEXT_FIELD_AND_SECOND_TRY_RAISE")
+    need(ime_find_plan(button, True, False) == "hide_then_retry" and ime_find_plan(None, True, False) == "hide_then_retry" and
+         ime_find_plan(button, False, False) == "raise" and ime_find_plan(button, None, False) == "raise",
+         "IME_FIND_PLAN_ONLY_WHEN_KEYBOARD_KNOWN_SHOWN")
     def wired(text):
-        return (text.count('ime_guard_plan(node.get("class"), shown)') == 1 and
-                text.count('"keyevent", "4"') == 1 and
-                text.index('ime_guard_plan(node.get("class"), shown)') < text.index('"keyevent", "4"') <
+        keys = ('ime_guard_plan(node.get("class"), shown)', 'ime_find_plan(attrs.get("class"), shown, tried)',
+                '"keyevent", "4"', 'hide_ime("before_button_tap", shown, plan)', 'hide_ime("before_find_retry", shown, plan)')
+        if any(text.count(k) != 1 for k in keys):
+            return False
+        return (text.index("def hide_ime(") < text.index('"keyevent", "4"') < text.index('ime_find_plan(attrs.get("class"), shown, tried)') <
+                text.index('hide_ime("before_find_retry", shown, plan)') < text.index('raise AssertionError("UPGRADE_CONTROL_MISSING') and
+                text.index('ime_guard_plan(node.get("class"), shown)') < text.index('hide_ime("before_button_tap", shown, plan)') <
                 text.index('shell("input", "tap"'))
-    need(wired(flow), "IME_GUARD_WIRED_BEFORE_TAP")
+    need(wired(flow), "IME_GUARD_WIRED_BEFORE_TAP_AND_FIND_RETRY")
     for old_call, new_call in (('ime_guard_plan(node.get("class"), shown)', 'ignore_plan(node.get("class"), shown)'),
+                               ('ime_find_plan(attrs.get("class"), shown, tried)', 'ignore_plan(attrs.get("class"), shown, tried)'),
+                               ('hide_ime("before_find_retry", shown, plan)', 'noop("before_find_retry", shown, plan)'),
+                               ('hide_ime("before_button_tap", shown, plan)', 'noop("before_button_tap", shown, plan)'),
                                ('"keyevent", "4"', '"keyevent", "3"')):
         mutant = flow.replace(old_call, new_call)
         need(mutant != flow and not wired(mutant), "IME_MUTANT_SURVIVED")
     need(flow.count('"keyevent"') == 1 and "keyevent\", \"66" not in flow and "keyevent\", \"67" not in flow, "IME_ONLY_BACK_KEY")
-    print("UPGRADE_IME_GUARD_CONTROLS parse 6 plan 7 bounded 1 wiring 1 mutants 2; HOST_ONLY_NOT_DEVICE", flush=True)
+    print("UPGRADE_IME_GUARD_CONTROLS parse 6 plan 7 find_plan 11 bounded 1 wiring 2 mutants 5; HOST_ONLY_NOT_DEVICE", flush=True)
 
 
 def freeze_old():
@@ -1007,20 +1029,40 @@ def android():
             except Exception as exc:
                 focus = "FOCUS_READ_FAILED " + type(exc).__name__
             return record_foreground(result, phase, [n.get("package") for n in current], focus)
+        def hide_ime(phase, shown, plan):
+            shell("input", "keyevent", "4")
+            hidden_after = False
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                hidden_after = ime_shown(shell("dumpsys", "input_method")) is False
+                if hidden_after:
+                    break
+                time.sleep(.25)
+            ime_guard_record(result, phase, shown, plan, hidden_after)
+            need(hidden_after, "IME_HIDE_FAILED")
         def find(**attrs):
             pattern = attrs.pop("content-desc-regex", None)
-            deadline = time.monotonic() + 20
-            current = []
-            while time.monotonic() < deadline:
-                current = nodes()
-                found = [n for n in current if all(n.get(k) == v for k, v in attrs.items()) and
-                         (pattern is None or re.fullmatch(pattern, n.get("content-desc", "")) is not None)]
-                need(len(found) <= 1, "AMBIGUOUS_UPGRADE_CONTROL")
-                if found:
-                    return found[0]
-                time.sleep(.25)
+            tried = False
+            while True:
+                deadline = time.monotonic() + 20
+                current = []
+                while time.monotonic() < deadline:
+                    current = nodes()
+                    found = [n for n in current if all(n.get(k) == v for k, v in attrs.items()) and
+                             (pattern is None or re.fullmatch(pattern, n.get("content-desc", "")) is not None)]
+                    need(len(found) <= 1, "AMBIGUOUS_UPGRADE_CONTROL")
+                    if found:
+                        return found[0]
+                    time.sleep(.25)
+                shown = ime_shown(shell("dumpsys", "input_method"))
+                plan = ime_find_plan(attrs.get("class"), shown, tried)
+                if plan != "hide_then_retry":
+                    break
+                hide_ime("before_find_retry", shown, plan)
+                tried = True
             seen = foreground_now(current, "control_missing")
             raise AssertionError("UPGRADE_CONTROL_MISSING: " + repr(attrs) +
+                                 " ime_shown=" + repr(shown) + " find_retry_tried=" + repr(tried) +
                                  " foreground=" + repr(seen) +
                                  " actual=" + repr([n.attrib for n in current]))
         def click(node):
@@ -1029,21 +1071,12 @@ def android():
                 # The active-window dump never lists the keyboard, so a Save button can sit under it.
                 shown = ime_shown(shell("dumpsys", "input_method"))
                 plan = ime_guard_plan(node.get("class"), shown)
-                hidden_after = None
                 if plan == "hide_then_tap":
-                    shell("input", "keyevent", "4")
-                    deadline = time.monotonic() + 5
-                    while time.monotonic() < deadline:
-                        hidden_after = ime_shown(shell("dumpsys", "input_method")) is False
-                        if hidden_after:
-                            break
-                        time.sleep(.25)
-                    ime_guard_record(result, "before_button_tap", shown, plan, hidden_after)
-                    need(hidden_after, "IME_HIDE_FAILED")
+                    hide_ime("before_button_tap", shown, plan)
                     same = {k: node.get(k) for k in ("class", "text", "content-desc", "resource-id", "package")}
                     node = find(**{k: v for k, v in same.items() if v})
                 else:
-                    ime_guard_record(result, "before_button_tap", shown, plan, hidden_after)
+                    ime_guard_record(result, "before_button_tap", shown, plan, None)
             match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
             need(match is not None, "UI_TARGET_BOUNDS")
             a, b, c, d = map(int, match.groups())

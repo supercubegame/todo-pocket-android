@@ -694,6 +694,68 @@ def foreground_selftest():
     print("UPGRADE_FOREGROUND_RECORD_CONTROLS 4 positive 1 wiring 2 mutants; read-only; HOST_ONLY_NOT_DEVICE", flush=True)
 
 
+IME_SHOWN_PATTERN = re.compile(r"\bmInputShown=(true|false)\b")
+IME_GUARD_LIMIT = 40
+
+
+def ime_shown(dumpsys_text):
+    """True/False from `dumpsys input_method`; None when the text names neither (unknown, never guessed)."""
+    found = IME_SHOWN_PATTERN.findall(dumpsys_text if isinstance(dumpsys_text, str) else "")
+    if not found or len(set(found)) != 1:
+        return None
+    return found[0] == "true"
+
+
+def ime_guard_plan(node_class, shown):
+    """Pure decision. Only app Buttons are guarded; text fields must keep the keyboard they need."""
+    if node_class != "android.widget.Button":
+        return "tap"
+    if shown is True:
+        return "hide_then_tap"
+    if shown is False:
+        return "tap"
+    return "tap_unknown"
+
+
+def ime_guard_record(result, phase, shown, plan, hidden_after):
+    rows = result.setdefault("ime_guard", [])
+    row = dict(phase=phase, shown=shown, plan=plan, hidden_after=hidden_after)
+    if len(rows) < IME_GUARD_LIMIT:
+        rows.append(row)
+    else:
+        result["ime_guard_truncated"] = True
+    return row
+
+
+def ime_guard_selftest():
+    need(ime_shown("mInputShown=true mFoo=1") is True and ime_shown("x mInputShown=false") is False, "IME_PARSE")
+    for garbage in (None, "", 3, "mInputShown=maybe", "mInputShown=true mInputShown=false"):
+        need(ime_shown(garbage) is None, "IME_PARSE_UNKNOWN_NOT_GUESSED")
+    button, field = "android.widget.Button", "android.widget.EditText"
+    need(ime_guard_plan(button, True) == "hide_then_tap" and ime_guard_plan(button, False) == "tap" and
+         ime_guard_plan(button, None) == "tap_unknown", "IME_PLAN_BUTTON")
+    for shown in (True, False, None):
+        need(ime_guard_plan(field, shown) == "tap" and ime_guard_plan("android.widget.RadioButton", shown) == "tap",
+             "IME_PLAN_NON_BUTTON_UNTOUCHED")
+    result = {}
+    for i in range(IME_GUARD_LIMIT + 3):
+        ime_guard_record(result, "p%d" % i, True, "hide_then_tap", False)
+    need(len(result["ime_guard"]) == IME_GUARD_LIMIT and result.get("ime_guard_truncated") is True, "IME_RECORD_BOUNDED")
+    flow = inspect.getsource(android)
+    def wired(text):
+        return (text.count('ime_guard_plan(node.get("class"), shown)') == 1 and
+                text.count('"keyevent", "4"') == 1 and
+                text.index('ime_guard_plan(node.get("class"), shown)') < text.index('"keyevent", "4"') <
+                text.index('shell("input", "tap"'))
+    need(wired(flow), "IME_GUARD_WIRED_BEFORE_TAP")
+    for old_call, new_call in (('ime_guard_plan(node.get("class"), shown)', 'ignore_plan(node.get("class"), shown)'),
+                               ('"keyevent", "4"', '"keyevent", "3"')):
+        mutant = flow.replace(old_call, new_call)
+        need(mutant != flow and not wired(mutant), "IME_MUTANT_SURVIVED")
+    need(flow.count('"keyevent"') == 1 and "keyevent\", \"66" not in flow and "keyevent\", \"67" not in flow, "IME_ONLY_BACK_KEY")
+    print("UPGRADE_IME_GUARD_CONTROLS parse 6 plan 7 bounded 1 wiring 1 mutants 2; HOST_ONLY_NOT_DEVICE", flush=True)
+
+
 def freeze_old():
     root=Path.cwd();old=root/'upgrade-old';sdk=Path(os.environ['ANDROID_HOME']);cert=json.loads((signing_directory()/'credentials.json').read_text())['certificate']
     def git(*args):return subprocess.check_output(['git','-C',str(old),*args],text=True,timeout=30).strip()
@@ -963,6 +1025,25 @@ def android():
                                  " actual=" + repr([n.attrib for n in current]))
         def click(node):
             need(node.get("package") == PACKAGE and node.get("enabled") == "true", "UNSAFE_UI_TARGET")
+            if node.get("class") == "android.widget.Button":
+                # The active-window dump never lists the keyboard, so a Save button can sit under it.
+                shown = ime_shown(shell("dumpsys", "input_method"))
+                plan = ime_guard_plan(node.get("class"), shown)
+                hidden_after = None
+                if plan == "hide_then_tap":
+                    shell("input", "keyevent", "4")
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        hidden_after = ime_shown(shell("dumpsys", "input_method")) is False
+                        if hidden_after:
+                            break
+                        time.sleep(.25)
+                    ime_guard_record(result, "before_button_tap", shown, plan, hidden_after)
+                    need(hidden_after, "IME_HIDE_FAILED")
+                    same = {k: node.get(k) for k in ("class", "text", "content-desc", "resource-id", "package")}
+                    node = find(**{k: v for k, v in same.items() if v})
+                else:
+                    ime_guard_record(result, "before_button_tap", shown, plan, hidden_after)
             match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
             need(match is not None, "UI_TARGET_BOUNDS")
             a, b, c, d = map(int, match.groups())
@@ -1604,6 +1685,7 @@ def legacy_field_seed_host_selftest():
 
 def selftest():
     foreground_selftest()
+    ime_guard_selftest()
     settings_overlay_selftest()
     legacy_field_seed_host_selftest()
     ledger_ui_helper_selftest()

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic native multi-note export. No receiver, OCR, real photos or LMK claim."""
+import ast
 import copy
 import hashlib
 import io
@@ -1634,6 +1635,109 @@ def detail_navigation_wiring_selftest():
 
 
 
+CRASH_EVIDENCE_LINES = 160
+CRASH_EVIDENCE_BYTES = 16384
+
+
+def crash_evidence(command, pkg):
+    """Read-only, one attempt per probe, failure path only. The result says what was
+    OBSERVED; an empty probe is NOT_OBSERVED, never proof that nothing crashed."""
+    keep = re.compile(r"FATAL EXCEPTION|AndroidRuntime|Process: |PID: |Caused by|Exception|Error:|\tat |"
+                      r"Fatal signal|signal \d+|backtrace|tombstone|am_crash|am_proc_died|am_anr|ANR in|"
+                      r"has died|Force finishing|Process .{0,80}\(pid \d+\)|OutOfMemory|" + re.escape(pkg))
+    probes = (("crash_buffer", ("logcat", "-b", "crash", "-d", "-v", "epoch", "-t", "300"), False),
+              ("events_buffer", ("logcat", "-b", "events", "-d", "-v", "epoch", "-t", "600"), True),
+              ("main_buffer", ("logcat", "-b", "main,system", "-d", "-v", "epoch", "-t", "4000"), True),
+              ("process", ("shell", "-n", "-T", "pidof", pkg), False),
+              ("focus", ("shell", "-n", "-T", "dumpsys", "window", "windows"), True))
+    out = {"scope": "POST_FAILURE_READ_ONLY_ONE_ATTEMPT_PER_PROBE_NOT_PROOF_OF_CAUSE", "probes": {}}
+    for name, args, filtered in probes:
+        row = {"args": list(args)}
+        try:
+            raw = command(*args)
+            raw = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+            lines = [l for l in raw.splitlines() if l.strip()]
+            if name == "focus":
+                lines = [l for l in lines if "mCurrentFocus" in l or "mFocusedApp" in l]
+            elif filtered:
+                lines = [l for l in lines if keep.search(l)]
+            row.update(total_bytes=len(raw.encode()), kept_lines=len(lines), sha256=hashlib.sha256(raw.encode()).hexdigest())
+            text = "\n".join(lines[-CRASH_EVIDENCE_LINES:])
+            text = text[-CRASH_EVIDENCE_BYTES:]
+            row.update(status="OBSERVED" if lines else "NOT_OBSERVED", tail=text)
+        except Exception as ex:
+            row.update(status="PROBE_FAILED", returncode=getattr(ex, "returncode", None), error=type(ex).__name__ + ": " + str(getattr(ex, "stderr", "") or ex)[-300:])
+        out["probes"][name] = row
+    return out
+
+
+def crash_evidence_selftest():
+    pkg = "com.supercubegame.pockettodo"
+    fatal = ("12-05 17:50:01.100 E/AndroidRuntime( 4242): FATAL EXCEPTION: main\n"
+             "12-05 17:50:01.100 E/AndroidRuntime( 4242): Process: " + pkg + ", PID: 4242\n"
+             "12-05 17:50:01.100 E/AndroidRuntime( 4242): java.lang.IllegalStateException: boom\n"
+             "12-05 17:50:01.100 E/AndroidRuntime( 4242): \tat " + pkg + ".Example.finish(Example.java:91)\n")
+    noise = "12-05 17:50:00.000 I/Unrelated( 1): private fixture message\n"
+    def fake(table, calls):
+        def command(*args):
+            calls.append(args)
+            value = table(args)
+            if isinstance(value, Exception): raise value
+            return value
+        return command
+    def check(fn):
+        calls = []
+        ev = fn(fake(lambda a: fatal + noise if a[0] == "logcat" and a[2] == "crash" else
+                     noise + "x" * 99 + "\nam_crash: [4242," + pkg + "]\n" if a[0] == "logcat" else
+                     "mCurrentFocus=Window{u0 Application Error: " + pkg + "}\nother\n" if "dumpsys" in a else "", calls), pkg)
+        assert len(calls) == 5 and len(set(map(tuple, calls))) == 5, "one attempt per probe"
+        crash = ev["probes"]["crash_buffer"]
+        assert crash["status"] == "OBSERVED" and "IllegalStateException" in crash["tail"] and "Example.finish(Example.java:91)" in crash["tail"]
+        assert "private fixture message" not in ev["probes"]["main_buffer"]["tail"], "unrelated main-buffer lines kept"
+        assert "am_crash" in ev["probes"]["events_buffer"]["tail"]
+        assert ev["probes"]["focus"]["tail"].splitlines() == ["mCurrentFocus=Window{u0 Application Error: " + pkg + "}"]
+        assert ev["probes"]["process"]["status"] == "NOT_OBSERVED", "empty probe must not read as clean"
+        calls = []
+        ev = fn(fake(lambda a: subprocess.CalledProcessError(1, a, stderr="no device") if a[0] == "logcat" else "4242\n", calls), pkg)
+        assert len(calls) == 5 and ev["probes"]["crash_buffer"]["status"] == "PROBE_FAILED" and ev["probes"]["crash_buffer"]["returncode"] == 1 and ev["probes"]["process"]["status"] == "OBSERVED", "probe failure must not stop later probes or retry"
+        calls = []
+        big = "".join("E/AndroidRuntime: line %05d %s\n" % (i, "y" * 200) for i in range(5000))
+        ev = fn(fake(lambda a: big, calls), pkg)
+        row = ev["probes"]["crash_buffer"]
+        assert len(row["tail"]) <= CRASH_EVIDENCE_BYTES and row["tail"].splitlines()[-1].startswith("E/AndroidRuntime: line 04999") and row["total_bytes"] == len(big.encode()) and row["kept_lines"] == 5000
+        ev = fn(lambda *a: b"\xff\xfe E/AndroidRuntime: bytes\n", pkg)
+        assert ev["probes"]["crash_buffer"]["status"] == "OBSERVED", "binary output must decode"
+    check(crash_evidence)
+    import inspect
+    source = inspect.getsource(crash_evidence)
+    mutants = [("filtered else", 'elif filtered:\n                lines = [l for l in lines if keep.search(l)]', 'elif filtered:\n                pass'),
+               ("status empty", 'status="OBSERVED" if lines else "NOT_OBSERVED"', 'status="OBSERVED"'),
+               ("tail from head", 'lines[-CRASH_EVIDENCE_LINES:]', 'lines[:CRASH_EVIDENCE_LINES]'),
+               ("byte cap off", 'text = text[-CRASH_EVIDENCE_BYTES:]', 'pass'),
+               ("probe error fatal", 'except Exception as ex:', 'except KeyboardInterrupt as ex:'),
+               ("retry once", '            raw = command(*args)\n', '            try: raw = command(*args)\n            except Exception: raw = command(*args)\n'),
+               ("drop crash probe", '("crash_buffer", ("logcat", "-b", "crash", "-d", "-v", "epoch", "-t", "300"), False),\n              ', '')]
+    killed = []
+    for name, before, after in mutants:
+        assert source.count(before) == 1, name
+        mutated = source.replace(before, after, 1); assert mutated != source
+        scope = dict(globals()); exec(mutated, scope)
+        try: check(scope["crash_evidence"])
+        except (AssertionError, subprocess.CalledProcessError): killed.append(name)
+        else: raise AssertionError("crash-evidence mutant survived: " + name)
+    # Wiring: called exactly once, only inside native()'s failure handler, after the screenshot, before the re-raise.
+    tree = ast.parse(Path(__file__).read_text())
+    native_fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "native")
+    calls = [n for n in ast.walk(native_fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "crash_evidence"]
+    assert len(calls) == 1
+    outer = next(n for n in native_fn.body if isinstance(n, ast.Try) and any(isinstance(i, ast.For) for i in n.finalbody))
+    handler = outer.handlers[0]; body = [ast.unparse(s) for s in handler.body]
+    assert any("crash_evidence(command, gate.PKG)" in s for s in body) and body[-1] == "raise"
+    assert not any(isinstance(c, ast.Call) and c in calls for s in outer.body for c in ast.walk(s)), "crash probes on success path"
+    assert any("batch-failure.png" in s for s in body[:body.index(next(s for s in body if "crash_evidence(" in s))]), "screenshot first"
+    print("CRASH_EVIDENCE_HOST_CONTROLS positive=7_checks mutants_killed=%d failure_path_only HOST_ONLY" % len(killed), flush=True)
+
+
 def selftest():
     detail_navigation_selftest()
     detail_navigation_wiring_selftest()
@@ -1645,6 +1749,7 @@ def selftest():
     deletion_ui_selftest()
     _note_rename_diagnostic_selftest()
     _note_rename_wiring_selftest()
+    crash_evidence_selftest()
     rename_selftest()
     summary_selftest()
     assert len(LABELS) == 34 and all("picker_cancel_preserves_state_"+kind in LABELS
@@ -2418,6 +2523,10 @@ def native(adb, gate):
             (out/"batch-failure.png").write_bytes(command("exec-out", "screencap", "-p", binary=True))
         except Exception as diagnostic:
             result["screenshot_error"] = repr(diagnostic)
+        try:
+            result["crash_evidence"] = crash_evidence(command, gate.PKG)
+        except Exception as diagnostic:
+            result["crash_evidence_error"] = repr(diagnostic)
         raise
     finally:
         result["checks"] = len(result["labels"])

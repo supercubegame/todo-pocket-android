@@ -2198,16 +2198,34 @@ jobs:
             with urllib.request.urlopen(req,timeout=timeout) as r:return json.load(r)
           from tools.verify_evidence import final_artifact_metadata
           artifact,metadata_reads=final_artifact_metadata(api,os.environ['ARTIFACT_ID'],os.environ['GITHUB_SHA'],os.environ['GITHUB_RUN_ID'],os.environ['ARTIFACT_DIGEST'])
+          import time
           class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self,req,fp,code,msg,h,newurl):return None
-          opener=urllib.request.build_opener(NoRedirect)
-          try:
-            opener.open(urllib.request.Request(endpoint+'actions/artifacts/'+os.environ['ARTIFACT_ID']+'/zip',headers=headers),timeout=30)
-            raise AssertionError('Expected signed archive redirect')
-          except urllib.error.HTTPError as exc:
-            assert exc.code==302
-            location=exc.headers['Location']
-          assert urllib.parse.urlparse(location).scheme=='https'
+          def fetch_location(url,hdrs,token,waits=(5,20)):
+            # Bounded diagnostic retry: only 404/5xx, at most 3 attempts; every attempt is recorded; token never leaves GitHub API.
+            opener=urllib.request.build_opener(NoRedirect);attempts=[]
+            for number in range(1,len(waits)+2):
+              started=time.monotonic()
+              try:
+                opener.open(urllib.request.Request(url,headers=hdrs),timeout=30)
+                attempts.append({'attempt':number,'status':200,'note':'expected 302, got body'})
+                raise RuntimeError('PREVIEW_ARCHIVE_NO_REDIRECT '+json.dumps(attempts))
+              except urllib.error.HTTPError as exc:
+                try:body=exc.read(2048).decode('utf-8','replace').replace(token,'***')
+                except Exception:body=''
+                seen={k.lower():v for k,v in exc.headers.items()} if exc.headers else {}
+                row={'attempt':number,'status':exc.code,'elapsed_ms':round((time.monotonic()-started)*1000),'headers':{k:seen[k] for k in ('content-type','x-github-request-id','x-ratelimit-remaining','x-accepted-github-permissions','date') if k in seen},'body':body[:500]}
+                if 'location' in seen:row['headers']['location-host']=urllib.parse.urlparse(seen['location']).netloc
+                attempts.append(row)
+                if exc.code==302:
+                  found=exc.headers['Location']
+                  assert urllib.parse.urlparse(found).scheme=='https','signed archive location must be https'
+                  return found,attempts
+                if exc.code not in (404,500,502,503,504) or number>len(waits):
+                  raise RuntimeError('PREVIEW_ARCHIVE_UNAVAILABLE '+json.dumps(attempts))
+                time.sleep(waits[number-1])
+          location,attempts=fetch_location(endpoint+'actions/artifacts/'+os.environ['ARTIFACT_ID']+'/zip',headers,os.environ['GH_TOKEN'])
+          print('PREVIEW_ARCHIVE_ATTEMPTS '+json.dumps(attempts),flush=True)
           # Signed storage download is a new request: NEVER forward the GitHub token.
           with urllib.request.urlopen(location,timeout=60) as response:
             archive=response.read(artifact['size_in_bytes']+1)

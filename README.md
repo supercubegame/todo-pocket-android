@@ -1,28 +1,113 @@
-# 口袋待办 / Pocket Todo
+# 口袋待办 v1.2
 
-小而完整的原生 Android Todo 测试应用：添加、勾选完成、取消完成、筛选、确认删除、本地持久化。无需登录，不申请网络或其他权限。
+口袋待办是一款离线运行的原生 Android 待办与个人记录应用。
+
+## 截图
+
+<p>
+<img src="docs/screenshots/01-todos.png" alt="待办列表" width="200">
+<img src="docs/screenshots/02-activity.png" alt="活动页面" width="200">
+<img src="docs/screenshots/03-categories.png" alt="分类管理" width="200">
+</p>
+<p>
+<img src="docs/screenshots/04-ledger.png" alt="活动账本" width="200">
+<img src="docs/screenshots/05-note-image.png" alt="图文笔记" width="200">
+<img src="docs/screenshots/06-backup.png" alt="备份页面" width="200">
+</p>
+
+截图来自 GitHub Actions 的 Android 模拟器验证过程，示例内容为合成数据。
+
+## 可以做什么
+
+- 添加、编辑、勾选和删除普通待办，并按全部、待办、已完成筛选。
+- 创建分类和活动，修改分类名称，并用上移、下移调整分类顺序。
+- 按活动记录每日状态，并查看活动的历史打卡记录。
+- 在活动页面查看日历和多日期汇总，单独记录支出、退款、收入和预计金额。
+- 为活动创建文字或图片笔记，按加入顺序查看内容块，编辑图片说明和私有属性。
+- 从系统文件选择器加入 PNG 或 JPEG 图片，并在图片副本上生成裁剪或遮挡后的衍生图。
+- 预览并分享选中的笔记内容，分享范围会排除未选中的私有图片。
+- 将本机数据导出为完整备份，在恢复前查看各表数量并明确确认替换。
 
 ## 安装
 
-从本仓库 Releases 下载 `PocketTodo-1.0-debug.apk`，适用于 Android 8.0 及以上。只为你用于下载的浏览器或文件管理器临时允许“安装未知应用”，安装后可关闭。此 APK 使用一次性测试签名，不是应用商店正式版。不同构建的测试签名可能不同，无法覆盖安装时请先备份内容；卸载会清空数据。
+1. 打开项目的 [Releases](https://github.com/supercubegame/todo-pocket-android/releases) 页面，在发布说明中找到已签名的 APK。
+2. 下载发布说明中列出的 `PocketTodo-v1.2.apk`。如果 Releases 页面暂时没有此文件，说明正式发布包还没有上传。
+3. Android 8.0 或更高版本才能安装此应用。
+4. 第一次安装时，按系统提示允许当前浏览器或文件管理器安装未知来源应用。
+5. 安装后应用名称为「口袋待办」。预览包名称为「口袋待办·预览」，可以与发布包并存。
+6. 安装前请先核对下载文件的 SHA-256，应与发布说明中列出的值完全一致。
 
-## 构建与验证
+Linux：
 
-JDK 17、Gradle 8.9、Android SDK 35 / build-tools 35.0.0；Android Gradle Plugin 8.7.3。无第三方运行时依赖。
-
-```sh
-python3 tools/verify.py core
-python3 tools/verify.py build
-# 仅限一次性的、已启动安卓模拟器；该命令会清空模拟器里的应用数据：
-python3 tools/ui_test.py
+```text
+sha256sum PocketTodo-v1.2.apk
 ```
 
-核心纯 Java 测试覆盖新增、空白/长度/容量边界、完成切换、精确删除、Unicode、序列化、损坏输入。Android 构建闸门执行 assembleDebug / lintDebug，并验证签名、包名、最低系统版本、权限及 SHA256。模拟器闸门真实安装 APK、点击界面、强制停止重启并验证持久化，截图来自实际运行。
+macOS：
 
-快闸门与慢闸门分开。CI 报告位于 `evidence` 分支的 `reports/<source-SHA>-<run-ID>.json`，包含退出状态、失败日志尾部、APK 校验与模拟器证据，并在写入后逐字节读回。APK 在构建闸门通过后即可下载，模拟器是否通过须看独立报告，不能仅凭 Release 判断。
+```text
+shasum -a 256 PocketTodo-v1.2.apk
+```
 
-## 数据与限制
+Windows PowerShell：
 
-数据仅保存在应用私有 SharedPreferences 中，每次修改同步提交；保存失败不更新内存列表。最多 500 条，每条最多 200 个 UTF-16 代码单元。读取损坏数据时保留原始内容并禁止覆盖，不静默清空。禁用系统备份，不含云同步、提醒、编辑、导出或正式签名。
+```text
+Get-FileHash .\PocketTodo-v1.2.apk -Algorithm SHA256
+```
 
-本项目验证自动生成 APK 的开发闭环，不宣称完成真机或应用商店验收。手机厂商兼容性、触感、字体放大与个人使用习惯仍需实际体验。
+用 Android SDK 的 `apksigner` 检查发布证书：
+
+```text
+apksigner verify --print-certs PocketTodo-v1.2.apk
+```
+
+证书 SHA-256 指纹应为：
+`D6:F2:82:50:87:E9:0A:73:E4:46:A5:04:7E:F3:5E:19:19:4C:C2:9A:A0:1D:08:D3:04:EE:22:64:9D:04:67:49`
+
+## 隐私和数据
+
+- 应用离线运行，不需要网络账户或云端同步。
+- 应用不请求 Android 权限，备份和图片选择由系统文件选择器完成。
+- 待办、活动、账目、打卡、笔记和图片副本保存在本机。
+- 应用关闭系统自动备份，卸载前请自行导出需要保留的完整备份。
+- 完整备份包含私有内容，且未加密，请像对待本机数据一样保管备份文件。
+
+## 已知限制
+
+- 当前验证只在 GitHub 托管的 Android API 26 和 API 34 模拟器上进行，不等同于真机验收。
+- 当前版本不是应用商店上架承诺，也不代表所有设备、字体大小和生命周期场景都已验证。
+- 没有云同步、账户、自动打卡、公式计算、汇率换算、OCR、视频或付费服务。
+- 日历选择用于筛选和汇总，不会把多个日期变成一笔批量账目。
+- 备份是替换式恢复，不是合并；恢复前必须查看数量并确认替换。
+- 分享内容和完整备份用途不同，完整备份不能当作分享包。
+- 图片导入、解码、缩略图、裁剪和遮挡仍受文件大小、格式和设备资源限制。
+- 跨月、月末日期、闰年日期、大字体、生命周期、规模和真实照片场景仍需更多专项验证。
+
+## 从源码构建
+
+需要 Android SDK、JDK 17 和项目使用的 Gradle 环境。
+
+在仓库根目录执行：
+
+```text
+gradle --no-daemon --console=plain assembleDebug assembleDebugAndroidTest lintDebug
+```
+
+要运行仓库中的快速 Java 验证，可执行：
+
+```text
+python3 tools/verify.py v12
+```
+
+调试构建的包名为 `com.supercubegame.pockettodo.v12.preview`。
+发布构建使用的签名配置需要由构建环境提供，仓库不包含私钥。
+
+## 验证资料
+
+内部验证记录保存在 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+它保留了本次源码副本中的原始验证 README，内容面向内部检查，不是安装说明。
+
+## 版本信息
+
+版本名称为 `1.2`，版本号为 `3`，最低 Android 版本为 `8.0`，目标 Android 版本为 `14`。
+发布包应用 ID 为 `com.supercubegame.pockettodo.v12`。

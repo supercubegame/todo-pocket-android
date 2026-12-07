@@ -1,91 +1,166 @@
-name: Accepted APK emulator verification
+name: Frozen v1.2 public Gradle closure and exact-pair draft diagnostic
 on:
-  push:
-    branches: [fix/emulator-baseline-20260921]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  core:
+  producer:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/test/cold-gradle-cf0e9c8' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Core and script syntax
-        run: |
-          set -euo pipefail
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export PATH="$JAVA_HOME/bin:$PATH"
-          python3 -m py_compile tools/emulator_gate.py tools/ui_test.py
-          python3 tools/verify.py core 2>&1 | tee core.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: core-evidence
-          path: core.log
-          if-no-files-found: error
-  android:
-    needs: core
-    runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 35
     outputs:
-      apk: ${{ steps.apk.outcome }}
-      emulator: ${{ steps.emulator.outcome }}
+      zip_sha256: ${{ steps.seal.outputs.zip_sha256 }}
+      receipt_sha256: ${{ steps.seal.outputs.receipt_sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Download exact user-accepted APK and verify bytes
-        id: apk
+        with: &checkout
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Start a clean, parent-bound public Gradle producer
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-producer
+        run: python3 tools/ci_public_closure.py start producer
+      - name: Fixed Java 17, Android SDK and checksum-pinned Gradle 8.9
+        run: &build_setup |
+          set -euo pipefail
+          exec > >(tee closure-evidence/setup.log) 2>&1
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          "$JAVA_HOME_17_X64/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          d="$RUNNER_TEMP/closure-dist"
+          mkdir "$d"
+          curl --fail --location --show-error --silent https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$d/gradle.zip"
+          echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $d/gradle.zip" | sha256sum -c -
+          unzip -q "$d/gradle.zip" -d "$d"
+          echo "$d/gradle-8.9/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build once online to resolve the dependencies of the actual tasks
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-producer
         run: |
           set -euo pipefail
-          exec > >(tee build.log) 2>&1
-          mkdir delivery
-          curl --fail --location --retry 2 'https://github.com/supercubegame/todo-pocket-android/releases/download/test-35518045028-1/PocketTodo-1.0-debug.apk' -o delivery/PocketTodo-1.0-debug.apk
-          echo '2064ab1a485552830bb666f782c6081f6099179b860b097c7084e5b2c6b8d695  PocketTodo-1.0-debug.apk' > delivery/SHA256SUMS.txt
-          (cd delivery && sha256sum -c SHA256SUMS.txt)
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs delivery/PocketTodo-1.0-debug.apk > delivery/signature.txt
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging delivery/PocketTodo-1.0-debug.apk > delivery/package.txt
-          echo 'BASELINE_APK_REUSED: no compilation or signing performed in this run'
-      - name: Create, discover and boot disposable AVD; run UI gate
-        id: emulator
-        run: |
-          set -euo pipefail
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
-          python3 tools/emulator_gate.py 2>&1 | tee ui.log
+          python3 tools/ci_public_closure.py gradle online
+      - name: Seal public module inputs only, never the producer APKs or debug key
+        id: seal
+        run: python3 tools/ci_public_closure.py pack
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-seed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: public-transfer/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: android-evidence
-          path: |
-            delivery/
-            build.log
-            ui.log
-            emulator.log
+          name: producer-log-${{ github.run_id }}-${{ github.run_attempt }}
+          path: closure-evidence/
           if-no-files-found: error
-  report:
-    needs: [core, android]
-    if: always()
+          retention-days: 14
+  cold_build:
+    needs: producer
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
+    timeout-minutes: 35
+    outputs:
+      pair_sha256: ${{ steps.pair.outputs.pair_sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: *checkout
+      - name: Start with empty writable Gradle home and clean checkout
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-cold_build
+        run: python3 tools/ci_public_closure.py start cold_build
+      - name: Fixed independent Gradle and SDK bootstrap
+        run: *build_setup
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          path: collected
-      - name: Publish and read back run-bound evidence
+          name: public-seed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: public-transfer/
+      - name: Verify producer digests and mount only public modules read-only
         env:
-          GH_TOKEN: ${{ github.token }}
-          NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 tools/verify.py report
-      - name: Publish separate screenshots only after UI passes
-        if: needs.android.result == 'success'
+          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-cold_build
+          UP_ZIP: ${{ needs.producer.outputs.zip_sha256 }}
+          UP_RECEIPT: ${{ needs.producer.outputs.receipt_sha256 }}
+        run: python3 tools/ci_public_closure.py unpack
+      - name: Fresh offline assembleDebug assembleDebugAndroidTest lintDebug
         env:
-          GH_TOKEN: ${{ github.token }}
+          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-cold_build
         run: |
           set -euo pipefail
-          gh release create "ui-evidence-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            collected/android-evidence/delivery/*.png collected/android-evidence/delivery/ui-result.json \
-            --target "$GITHUB_SHA" --prerelease --title 'Pocket Todo v1.0 emulator evidence' \
-            --notes 'Screenshots from the original accepted APK with SHA256 2064ab1a485552830bb666f782c6081f6099179b860b097c7084e5b2c6b8d695. No new APK or signing key was created. This is UI evidence, not a new application version.'
+          python3 tools/ci_public_closure.py gradle offline
+      - name: Bind the single disposable product and instrumentation pair
+        id: pair
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-cold_build
+          UP_ZIP: ${{ needs.producer.outputs.zip_sha256 }}
+        run: python3 tools/ci_public_closure.py pair
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: disposable-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: disposable-pair/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: cold-build-log-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            closure-evidence/
+            build/reports/lint-results-debug.xml
+          if-no-files-found: error
+          retention-days: 14
+      - name: Unmount read-only view if it was created
+        if: always()
+        run: |
+          set -euo pipefail
+          if mountpoint -q "$RUNNER_TEMP/public-ro"; then sudo umount "$RUNNER_TEMP/public-ro"; fi
+  font:
+    needs: [producer, cold_build]
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 34]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      TEST_API: ${{ matrix.api }}
+      UP_ZIP: ${{ needs.producer.outputs.zip_sha256 }}
+      UP_PAIR: ${{ needs.cold_build.outputs.pair_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: *checkout
+      - name: Check source identity before accepting any APK
+        run: python3 tools/ci_public_closure.py start font
+      - name: Real AVD and device verification prerequisites (no Gradle or signing)
+        run: |
+          set -euo pipefail
+          exec > >(tee closure-evidence/setup.log) 2>&1
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          if ! command -v strace >/dev/null; then
+            timeout 90s sudo apt-get -o Acquire::Retries=0 update
+            timeout 60s sudo apt-get -o Acquire::Retries=0 install --no-install-recommends -y strace
+          fi
+          strace --version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: disposable-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: disposable-pair/
+      - name: Install, pull back both APKs, run original three-scale draft matrix once
+        run: |
+          set -euo pipefail
+          python3 tools/ci_public_closure.py font 2>&1 | tee closure-evidence/device.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: draft-font-api-${{ matrix.api }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            closure-evidence/
+            ci-runtime-identity.json
+            emulator.log
+          if-no-files-found: error
+          retention-days: 14

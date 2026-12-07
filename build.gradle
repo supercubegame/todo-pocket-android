@@ -1,18 +1,97 @@
 plugins {
     id 'com.android.application' version '8.7.3'
 }
+
+// Stable preview mode is mandatory for deliverable builds and upgrade probes.
+// Independent suites without this mode remain disposable, not deliverable.
+def stableMode = System.getenv('POCKET_STABLE_SIGNING')
+if (stableMode != null && stableMode != '1') {
+    throw new GradleException('Invalid stable signing mode; no fallback')
+}
+def stableCredentials = null
+def stableKeystore = null
+if (stableMode == '1') {
+    try {
+        def root = new File(System.getenv('RUNNER_TEMP')).canonicalFile
+        def dir = new File(System.getenv('POCKET_SIGNING_DIR')).canonicalFile
+        if (dir.parentFile != root || !(dir.name ==~ /pocket-signing-(26|34)/)) {
+            throw new IllegalStateException()
+        }
+        stableKeystore = new File(dir, 'preview.jks')
+        def config = new File(dir, 'credentials.json')
+        if (!stableKeystore.isFile() || !config.isFile()) {
+            throw new IllegalStateException()
+        }
+        stableCredentials = new groovy.json.JsonSlurper().parse(config)
+        if (stableCredentials.keySet() != ['alias','storePassword','keyPassword','certificate'].toSet() ||
+            stableCredentials.values().any { !(it instanceof String) || it.isEmpty() }) {
+            throw new IllegalStateException()
+        }
+    } catch (Exception ignored) {
+        throw new GradleException('Stable preview signing is not configured; no temporary-key fallback')
+    }
+}
+
+// Release signing: only the release workflow sets these. Unset = unsigned release, never a fallback key.
+def releaseKeystorePath = System.getenv('POCKET_RELEASE_KEYSTORE')
+def releaseEnv = [System.getenv('RELEASE_STORE_PASSWORD'), System.getenv('RELEASE_KEY_ALIAS'), System.getenv('RELEASE_KEY_PASSWORD')]
+def releaseMode = releaseKeystorePath != null && !releaseKeystorePath.isEmpty()
+if (releaseMode) {
+    if (releaseEnv.any { it == null || it.isEmpty() } || !new File(releaseKeystorePath).isFile()) {
+        throw new GradleException('Release signing is incomplete; no fallback key')
+    }
+    if (stableMode == '1') {
+        throw new GradleException('Release signing and preview signing are mutually exclusive')
+    }
+}
+
 android {
     namespace 'com.supercubegame.pockettodo'
     compileSdk 35
     buildToolsVersion '35.0.0'
     defaultConfig {
-        applicationId 'com.supercubegame.pockettodo'
+        applicationId 'com.supercubegame.pockettodo.v12'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode 3
+        versionName '1.2'
+        // One explicit runner per test APK; host restores the default test bytes.
+        testInstrumentationRunner (providers.gradleProperty('pocketSchema3RestoreRunner').orElse('false').get() == 'true'
+            ? 'com.supercubegame.pockettodo.Schema3RestoreTests'
+            : providers.gradleProperty('pocketSchema3Runner').orElse('false').get() == 'true'
+                ? 'com.supercubegame.pockettodo.Schema3DeviceTest'
+                : 'com.supercubegame.pockettodo.V12DeviceTest')
+    }
+    signingConfigs {
+        if (releaseMode) {
+            release {
+                storeFile new File(releaseKeystorePath)
+                storePassword releaseEnv[0]
+                keyAlias releaseEnv[1]
+                keyPassword releaseEnv[2]
+            }
+        }
+        if (stableMode == '1') {
+            stablePreview {
+                storeFile stableKeystore
+                storePassword stableCredentials.storePassword
+                keyAlias stableCredentials.alias
+                keyPassword stableCredentials.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.preview'
+            if (stableMode == '1') { signingConfig signingConfigs.stablePreview }
+        }
+        release {
+            minifyEnabled false
+            if (releaseMode) { signingConfig signingConfigs.release }
+        }
     }
     compileOptions {
+        coreLibraryDesugaringEnabled true
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
@@ -20,4 +99,9 @@ android {
         abortOnError true
         checkReleaseBuilds true
     }
+}
+dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+    // Fixed Apache-2.0 PDFBox-Android: own generated fragments + exact ActualText.
+    implementation 'com.tom-roush:pdfbox-android:2.0.27.0'
 }

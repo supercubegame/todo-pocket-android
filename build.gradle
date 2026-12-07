@@ -32,6 +32,19 @@ if (stableMode == '1') {
     }
 }
 
+// Release signing: only the release workflow sets these. Unset = unsigned release, never a fallback key.
+def releaseKeystorePath = System.getenv('POCKET_RELEASE_KEYSTORE')
+def releaseEnv = [System.getenv('RELEASE_STORE_PASSWORD'), System.getenv('RELEASE_KEY_ALIAS'), System.getenv('RELEASE_KEY_PASSWORD')]
+def releaseMode = releaseKeystorePath != null && !releaseKeystorePath.isEmpty()
+if (releaseMode) {
+    if (releaseEnv.any { it == null || it.isEmpty() } || !new File(releaseKeystorePath).isFile()) {
+        throw new GradleException('Release signing is incomplete; no fallback key')
+    }
+    if (stableMode == '1') {
+        throw new GradleException('Release signing and preview signing are mutually exclusive')
+    }
+}
+
 android {
     namespace 'com.supercubegame.pockettodo'
     compileSdk 35
@@ -50,6 +63,14 @@ android {
                 : 'com.supercubegame.pockettodo.V12DeviceTest')
     }
     signingConfigs {
+        if (releaseMode) {
+            release {
+                storeFile new File(releaseKeystorePath)
+                storePassword releaseEnv[0]
+                keyAlias releaseEnv[1]
+                keyPassword releaseEnv[2]
+            }
+        }
         if (stableMode == '1') {
             stablePreview {
                 storeFile stableKeystore
@@ -64,7 +85,10 @@ android {
             applicationIdSuffix '.preview'
             if (stableMode == '1') { signingConfig signingConfigs.stablePreview }
         }
-        release { minifyEnabled false }
+        release {
+            minifyEnabled false
+            if (releaseMode) { signingConfig signingConfigs.release }
+        }
     }
     compileOptions {
         coreLibraryDesugaringEnabled true

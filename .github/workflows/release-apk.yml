@@ -1,0 +1,112 @@
+name: Release APK (signed)
+on:
+  push:
+    branches: ['release/**']
+    paths: ['.github/release-run.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'supercubegame/todo-pocket-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fixed Android build setup
+        run: |
+          set -euo pipefail
+          exec > >(tee setup.log) 2>&1
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          curl --fail --location --retry 2 https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip
+          curl --fail --location --retry 2 https://services.gradle.org/distributions/gradle-8.9-bin.zip.sha256 -o /tmp/gradle.sha256
+          echo "$(cat /tmp/gradle.sha256)  /tmp/gradle.zip" | sha256sum -c -
+          unzip -q /tmp/gradle.zip -d /tmp
+          echo "/tmp/gradle-8.9/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Release gate host controls (no key, no network, no device)
+        run: python3 tools/release_check.py selftest
+      - name: Open the release key and compare its fingerprint
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          POCKET_RELEASE_KEYSTORE: ${{ runner.temp }}/pocket-release.jks
+        run: python3 tools/release_check.py keystore
+      - name: Build the signed release APK
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          POCKET_RELEASE_KEYSTORE: ${{ runner.temp }}/pocket-release.jks
+        run: python3 tools/release_check.py build
+      - name: Verify the exact APK
+        run: python3 tools/release_check.py apk
+      - name: Remove the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/pocket-release.jks"
+      - name: Upload the verified release files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-apk-${{ github.sha }}
+          path: release-out/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-build-logs-${{ github.sha }}
+          path: |
+            setup.log
+            build.log
+            build-attempts.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload the unverified raw APK (diagnosis only, never a release asset)
+        if: always() && hashFiles('build/outputs/apk/release/*.apk') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-build-unverified-${{ github.sha }}
+          path: build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 3
+  device:
+    needs: build
+    if: github.repository == 'supercubegame/todo-pocket-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 34]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-apk-${{ github.sha }}
+          path: release-in
+      - name: Java for the Android command line tools
+        run: |
+          set -euo pipefail
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Install and launch the exact release APK on a fresh emulator
+        run: python3 tools/release_check.py device --api "${{ matrix.api }}" --apk release-in/PocketTodo-v1.2.apk --identity release-in/identity.json
+      - name: Upload device evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-device-api-${{ matrix.api }}-${{ github.sha }}
+          path: device-evidence/
+          if-no-files-found: warn
+          retention-days: 14

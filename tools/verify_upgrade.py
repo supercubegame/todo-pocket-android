@@ -493,7 +493,7 @@ def read_candidate(folder, source, run):
     return meta, path
 
 
-SIGNING_OVERLAY_SHA256 = "8e2753bbfe7641fcfec3bd334fc3ef8aacea9655ece644dd1e962ef59798a7e7"  # Reviewed build.gradle, signing-only delta against OLD_SOURCE.
+SIGNING_OVERLAY_SHA256 = "0180d9d882c1aa6f65803dfb398b42afadd952d98d48acddf212bac7ced2e3f4"  # Reviewed build.gradle, signing-only delta against OLD_SOURCE.
 SETTINGS_OVERLAY_SHA256 = "b6d992dcc652632934c2149c04ab9e5a1769f57f1bd097afc8d7d4dc1a444b48"  # Reviewed settings.gradle: only adds the Maven Central mirror before repo1, so old and new builds share repository identities in the module seed.
 OLD_OVERLAY_FILES = ["build.gradle", "settings.gradle"]
 BASELINE_NAME = "legacy.apk"

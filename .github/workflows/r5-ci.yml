@@ -1,0 +1,167 @@
+name: R5 Android kickoff
+on:
+  pull_request:
+    branches: [main]
+    paths: &paths ['src/**', 'tools/**', 'tests/**', 'experiments/v13/**', '*.gradle', '.github/workflows/r5-ci.yml']
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: r5-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+env:
+  CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: &source
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - name: SQLite, two JVMs and evidence refusal controls
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          mkdir -p r5-evidence
+          python3 tools/r5_ci.py host >r5-evidence/host.out 2>r5-evidence/host.err || { rc=$?; cat r5-evidence/host.err; exit "$rc"; }
+          cat r5-evidence/host.out
+          python3 tools/test_r5_receipts.py >r5-evidence/report-selftest.json 2>r5-evidence/report-selftest.err || { rc=$?; cat r5-evidence/report-selftest.err; exit "$rc"; }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: host-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r5-evidence/
+          if-no-files-found: error
+          retention-days: 14
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      manifest: ${{ steps.pair.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: *source
+      - name: One dependency resolution and Gradle invocation for both APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir r5-evidence
+          exec > >(tee r5-evidence/build.out) 2> >(tee r5-evidence/build.err >&2)
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH" GRADLE_USER_HOME="$RUNNER_TEMP/r5-gradle-home"
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$RUNNER_TEMP/g.zip"
+          echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $RUNNER_TEMP/g.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/g.zip" -d "$RUNNER_TEMP"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          args=("$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --no-build-cache --console=plain assembleDebug assembleDebugAndroidTest lintDebug)
+          printf '%q ' "${args[@]}" >r5-evidence/gradle.argv
+          rc=0; timeout 1800 "${args[@]}" || rc=$?; echo "$rc" >r5-evidence/gradle.exit; exit "$rc"
+      - id: pair
+        run: python3 tools/r5_ci.py seal
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r5-pair/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: build-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            r5-evidence/
+            build/reports/lint-results-debug.xml
+          if-no-files-found: error
+          retention-days: 14
+  device:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 34]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      TEST_API: ${{ matrix.api }}
+      MANIFEST: ${{ needs.build.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: *source
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r5-pair/
+      - name: Prepare fresh emulator with KVM
+        run: |
+          set -euo pipefail
+          mkdir r5-evidence
+          echo 'Starting a disposable preview lane' >r5-evidence/start.txt
+          sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          emulator-port: 5554
+          emulator-boot-timeout: 300
+          disable-animations: false
+          script: python3 tools/r5_ci.py device
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: device-${{ matrix.api }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r5-evidence/
+          if-no-files-found: error
+          retention-days: 14
+  report:
+    if: always()
+    needs: [host, build, device]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      MANIFEST: ${{ needs.build.outputs.manifest }}
+    steps:
+      - name: A skipped, failed or cancelled prerequisite is not a pass
+        env:
+          HOST: ${{ needs.host.result }}
+          BUILD: ${{ needs.build.result }}
+          DEVICE: ${{ needs.device.result }}
+        run: |
+          set -euo pipefail
+          echo "host=$HOST build=$BUILD device=$DEVICE. Missing evidence blocks promotion." >> "$GITHUB_STEP_SUMMARY"
+          test "$HOST:$BUILD:$DEVICE" = success:success:success
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: *source
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r5-pair/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: host-${{ github.run_id }}-${{ github.run_attempt }}
+          path: results/host/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: device-26-${{ github.run_id }}-${{ github.run_attempt }}
+          path: results/device-26/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: device-34-${{ github.run_id }}-${{ github.run_attempt }}
+          path: results/device-34/
+      - name: Replay both raw logs and pulled databases independently
+        run: python3 tools/r5_ci.py report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: checked-preview-not-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r5-pair/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

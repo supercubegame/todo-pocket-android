@@ -35,7 +35,7 @@ def prepare(root):
 class Wire:
     def __init__(self,f,t,api):self.f=f;self.t=t;self.api=api;self.a=['adb','-s','emulator-5554'];self.seq=0;self.stage='scope';self.last=None
     def cmd(self,*args,data=None,timeout=30):
-        self.seq+=1;d=self.f/'commands';d.mkdir(exist_ok=True);p=d/f'{self.seq:04d}';argv=self.a+list(map(str,args));out=err=b'';rec={'stage':self.stage,'argv':argv,'budget':timeout,'attempts':1};beg=time.monotonic()
+        self.seq+=1;d=self.f/'commands';d.mkdir(exist_ok=True);p=d/f'{self.seq:04d}';argv=self.a+list(map(str,args));out=err=b'';rec={'stage':self.stage,'argv':argv,'budget':timeout,'attempts':1,'stdin_sha256':None if data is None else c.digest(data)};beg=time.monotonic()
         try:
             r=subprocess.run(argv,input=data if data is not None else b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout);out,err=r.stdout,r.stderr;rec['exit']=r.returncode;c.need(r.returncode==0,f'{self.stage} rc={r.returncode} '+(out+err)[-1200:].decode(errors='replace'));return out
         except subprocess.TimeoutExpired as ex:out,err=ex.stdout or b'',ex.stderr or b'';rec['timeout']=True;raise
@@ -91,7 +91,7 @@ class Wire:
         while time.monotonic()<end:
             root=self.xml();p=next(root.iter('node')).get('package');c.need(p in c.DOCS and parent in (None,p),'picker owner changed');parent=p;hu=c.hits(root,{p},text=name);c.need(len(hu)<=1,'ambiguous synthetic file')
             if hu:
-                node=c.document_row(root,name);root2=self.xml();node2=c.document_row(root2,name);c.need(c.bounds(node2)==c.bounds(node),'moving picker target');self.save(mode+'-picker',root2);self.tap(node2);return
+                self.save(mode+'-picker-first',root);root2=self.xml();node=c.document_pair(root,root2,name);self.save(mode+'-picker',root2);self.tap(node);return self.seq
             # Each navigation action may be performed once per observed surface; never choose an approximate filename.
             def action(k,tests):
                 if k in seen:return False
@@ -105,6 +105,22 @@ class Wire:
             if not drawer and action('open-roots',[{'content-desc':'Show roots'},{'content-desc':'Open navigation drawer'},{'content-desc':'Show navigation drawer'}]):continue
             time.sleep(.2)
         raise AssertionError('exact generated fixture not visible: '+name+' navigation='+str(seen))
+    def image_result(self,target,known,mode,*,clock=time.monotonic):
+        self.note_selected(target);end=clock()+45;visited=set();frames=[];expected='非私有图片' if mode=='rule' else '私有图片'
+        try:
+            while clock()<end:
+                root=self.xml();panel,marks,sig=c.image_view(root,target);fresh=set(marks)-known.keys()
+                frames.append({'command':self.seq,'viewport':c.bounds(panel),'signature':c.digest(repr(sig).encode()),'labels':marks,'scroll':False})
+                c.need(all(known[k]==marks[k] for k in known.keys() & marks.keys()),'old block changed displayed privacy')
+                if fresh:
+                    c.need(len(fresh)==1,'ambiguous new image blocks');key=fresh.pop();c.need(marks[key]==expected,'new block displayed with wrong privacy')
+                    self.save(mode+'-result',root);return key
+                if panel.get('scrollable')=='true' and sig not in visited and len(visited)<6:
+                    visited.add(sig);frames[-1]['scroll']=True;self.swipe(panel,1)
+            raise AssertionError('no new image block after selector')
+        finally:
+            try:c.put(self.f/(mode+'-scan.json'),{'target':target,'prior':list(known),'budget':45,'gesture_limit':6,'frames':frames})
+            except Exception as e:print('scan record unavailable: '+repr(e),file=sys.stderr)
     def snap(self,stage):
         self.stage='stop-and-copy-'+stage;d=self.f/stage;d.mkdir()
         if self.api==26:snapshot_stop26('adb','emulator-5554',c.APP,emit=lambda r:c.put(d/'stop.json',r))
@@ -112,14 +128,35 @@ class Wire:
             def keep(r):
                 c.put(d/'stop.json',r)
             stop_verified('adb','emulator-5554',c.APP,emit=keep)
+        c.stop_check(self.f,stage,self.api)
         names=self.sh('run-as',c.APP,'ls','databases').splitlines();(d/'directory.txt').write_text('\n'.join(names)+'\n');c.need(c.DB in names,'missing preview DB')
-        for n in (c.DB,c.DB+'-wal'):
-            if n in names:(d/n).write_bytes(self.private(c.APP,'databases/'+n))
+        transfers={'directory':self.seq}
+        for n in c.DB_FILES:
+            if n in names:
+                (d/n).write_bytes(self.private(c.APP,'databases/'+n));transfers[n]=self.seq
+        if stage in ('imports','failed-copy'):
+            c.put(d/'acquired.json',transfers);c.verify_snapshot(self.f,stage)
         return c.states(self.f,stage)
     def receiver_clean(self):
         # A fresh test APK may already have unrelated private files. Never delete or reuse any of our fixed receipt paths.
         self.sh('run-as',c.TEST,'mkdir','-p','files');ls=self.sh('run-as',c.TEST,'ls','files').splitlines();c.need(not set(ls)&{'expected.json','receipt.json','receipt.complete','r5-received.zip'},'preexisting receive evidence')
     def note_selected(self,note):self.app(**{'content-desc':'note-selected-id','text':note})
+
+def keep_failure(d,exc,trace):
+    stage=d.stage;ctx=getattr(d,'copy_context',None);errors={}
+    def keep(name,fn):
+        try:fn()
+        except Exception as e:errors[name]=str(e);print('secondary diagnostic '+name+': '+repr(e),file=sys.stderr)
+    keep('first-failure',lambda:c.put(d.f/'first-failure.json',{'stage':stage,'error':str(exc),'trace':trace,'attempts':1,'copy':ctx}))
+    if d.last is not None:keep('last-observed',lambda:d.save('last-observed',d.last))
+    keep('screenshot',lambda:(d.f/'failure.png').write_bytes(d.cmd('exec-out','screencap','-p',timeout=10)))
+    if stage=='picker-copy' and ctx and 'tap' in ctx:
+        def diagnostic():
+            post=d.snap('failed-copy');pre=c.read_copy_rows((d.f/'copy-before.rows').read_bytes());target=ctx['target']
+            def relevant(data):return {**{k:data[k] for k in ('notes','media','revision')},'target':[q for q in data['blocks'] if q[0]==target],'others':[q for q in data['blocks'] if q[0]!=target]}
+            c.put(d.f/'copy-comparison.json',{'scope':'diagnostic only, NOT Android acceptance','context':ctx,'before':relevant(pre),'after':relevant(post)})
+        keep('stopped-copy-comparison',diagnostic)
+    if errors:keep('diagnostic-errors',lambda:c.put(d.f/'diagnostic-errors.json',errors))
 
 def device(f,m,manifest,api):
     t=c.token(m,manifest,api);c.need(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ['CANDIDATE']==m['identity']['sha'] and os.environ['TEST_API']==str(api),'CI preview only');f.mkdir();d=Wire(f,t,api);x=m['identity'];s={'identity':x,'manifest':manifest,'api':api,'nonce':t,'package':c.APP,'receiver':c.TEST};c.put(f/'scope.json',s)
@@ -134,17 +171,21 @@ def device(f,m,manifest,api):
         try:wait_old_absent(d.a,c.APP,old,loss)
         finally:c.put(f/'loss.json',loss)
         d.choose('retired','rule');d.app('retired-return',**{'content-desc':c.STATUS,'text':c.RETIRED});loss['new']=d.sh('pidof',c.APP);c.put(f/'loss.json',loss);d.snap('retired');d.owner(target)
-        seen=set()
+        seen={};ctx=None
         for mode,kind in [('slip','slip'),('rule','rule'),('copy','rule')]:
-            d.photo(mode);d.choose(mode,kind);d.note_selected(target);end=time.monotonic()+45;visited=set();found=None
-            while time.monotonic()<end:
-                root=d.xml();visible=[n for n in root.iter('node') if n.get('content-desc','').startswith('note-image-privacy-') and n.get('package')==c.APP and c.visible(n)];fresh=[n for n in visible if n.get('content-desc') not in seen];
-                if fresh:
-                    c.need(len(fresh)==1 and fresh[0].get('text')==('非私有图片' if mode=='rule' else '私有图片'),'new block displayed with wrong privacy');found=fresh[0].get('content-desc');break
-                panels=[n for n in root.iter('node') if n.get('package')==c.APP and n.get('class')=='android.widget.ScrollView' and n.get('scrollable')=='true' and c.visible(n)];signature=tuple((n.get('content-desc'),n.get('bounds')) for n in visible)
-                if len(panels)==1 and signature not in visited and len(visited)<6:visited.add(signature);d.swipe(panels[0],1)
-            c.need(found,'no new image block after selector');seen.add(found)
-        data=d.snap('imports');bs=sorted((q for q in data['blocks'] if q[0]==target),key=lambda q:q[2]);c.need(len(bs)==3,'three imported blocks');d.owner(target)
+            if mode=='rule':
+                d.stage='rule-session';rule_pid=d.sh('pidof',c.APP);c.need(re.fullmatch('[1-9][0-9]*',rule_pid) and int(rule_pid)>1,'one preview process before rule');rule_probe=d.seq
+            if mode=='copy':
+                d.stage='before-copy';d.note_selected(target);d.save('copy-before-ui',d.last)
+                ctx={'target':target,'sibling':sibling,'prior':list(seen),'nonce':t,'before_ui':d.seq,'rule_probe':rule_probe};d.copy_context=ctx
+                raw=d.cmd(*c.COPY_ARG,data=c.COPY_SQL,timeout=15);(f/'copy-before.rows').write_bytes(raw);ctx['query']=d.seq;c.put(f/'copy-trace.json',ctx)
+                pre=c.before_copy(f,t,target,list(seen))
+            d.photo(mode);clicked=d.choose(mode,kind)
+            if mode=='copy':ctx['tap']=clicked;c.put(f/'copy-trace.json',ctx)
+            key=d.image_result(target,seen,mode);seen[key]='非私有图片' if mode=='rule' else '私有图片'
+            if mode=='copy':
+                ctx['observed']=d.seq;copy_pid=d.sh('pidof',c.APP);ctx['copy_probe']=d.seq;c.put(f/'copy-trace.json',ctx);c.need(copy_pid==rule_pid,'rule and repeat did not share a live preview process')
+        data=d.snap('imports');c.copy_delta(pre,data,target,list(seen));bs=sorted((q for q in data['blocks'] if q[0]==target),key=lambda q:q[2]);d.owner(target)
         for i,q in enumerate(bs):
             d.stage='caption-'+str(i);d.tap(d.app(scroll=True,**{'content-desc':'note-image-edit-'+q[1]}));d.app(**{'content-desc':'image-private','checked':str(i!=1).lower()});d.field('image-caption',c.cap(t)[i]);d.press('保存');d.app(text=c.cap(t)[i],scroll=True)
         d.snap('saved');d.owner(target)
@@ -156,10 +197,8 @@ def device(f,m,manifest,api):
         found=d.sh('run-as',c.APP,'find','cache/approved-exports','-type','f','-name','PocketTodo-notes.zip').splitlines();c.need(len(found)==1 and re.fullmatch(r'cache/approved-exports/export-[A-Za-z0-9_-]{1,80}/PocketTodo-notes\.zip',found[0]),'one staged synthetic file');raw=d.private(c.APP,found[0]);transfers['sender.zip']=d.seq;(f/'sender.zip').write_bytes(raw);check=c.archive(raw,t);expect={'source':x['sha'],'run':x['run'],'run_attempt':x['attempt'],'api':api,'nonce':t,'sender':c.APP,'sender_uid':int(a),'receiver_uid':int(b),'mime':'application/zip','files':[{'name':'PocketTodo-notes.zip','bytes':len(raw),'sha256':c.digest(raw)}],'r5_photo':{'tree':x['tree'],'manifest':manifest,'doc_sha256':c.digest(c.doc(t)),'rgba_sha256':c.digest(c.rgba(t,'rule'))}};v=json.dumps(expect,sort_keys=True).encode();d.cmd('shell','-T','run-as '+c.TEST+' sh -c '+shlex.quote('umask 077; set -C; cat >files/expected.json'),data=v);c.need(d.private(c.TEST,'files/expected.json')==v,'receiver-private expectation readback');root2=d.xml();n2=c.tile(root2);c.need(c.bounds(n2)==c.bounds(n),'receiver tile changed before click');d.save('chooser-click',root2);d.tap(n2)
         d.stage='independent-receiver';marker=d.cmd('shell','-n','-T','run-as '+c.TEST+' sh -c '+shlex.quote(_RECEIVER_WAIT),timeout=75);transfers['receipt.complete']=d.seq;(f/'receipt.complete').write_bytes(marker);received=d.private(c.TEST,'files/receipt.json');transfers['receipt.json']=d.seq;(f/'receipt.json').write_bytes(received);c.need(c.digest(received).encode()==marker and json.loads(received).get('status')=='PASS','receiver rejected: '+received[:1000].decode(errors='replace'));(f/'received.zip').write_bytes(d.private(c.TEST,'files/r5-received.zip'));transfers['received.zip']=d.seq;c.put(f/'transfers.json',transfers);d.stage='post-share-readback';d.snap('after');return c.replay(f,m,manifest,api)
     except Exception as ex:
-        c.put(f/'first-failure.json',{'stage':d.stage,'error':str(ex),'trace':traceback.format_exc(),'attempts':1});
-        if d.last is not None:d.save('last-observed',d.last)
-        try:(f/'failure.png').write_bytes(d.cmd('exec-out','screencap','-p',timeout=10))
-        except Exception:pass
+        try:keep_failure(d,ex,traceback.format_exc())
+        except Exception as diag:print('secondary diagnostic failed: '+repr(diag),file=sys.stderr)
         raise
 
 if __name__=='__main__':

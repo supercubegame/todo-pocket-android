@@ -180,9 +180,58 @@ def preview_controls(passed,rejected,killed):
         g[5].set('class','android.widget.TextView');taps=[];send(g,False,taps);assert taps==[('160','395')]
     killed.append('uppercase text alone clicks a non-button')
 
+def chooser_controls(passed,rejected,killed):
+    # Synthetic item boundaries derived from the Android 14 first-stop trace; never a device receipt.
+    owner='com.android.intentresolver'; mk=lambda p,cls,box,**kw:node(p,owner,cls,box,**kw)
+    def frame():
+        root=ET.Element('hierarchy');top=mk(root,'FrameLayout','[0,0][320,640]');grid=mk(top,'GridView','[0,285][320,640]',**{'resource-id':'android:id/resolver_list'});band=mk(grid,'LinearLayout','[0,523][320,640]')
+        def cell(x,primary,secondary):
+            row=mk(band,'LinearLayout',f'[{x},523][{x+64},640]',clickable='true',**{'resource-id':'android:id/item'})
+            def leaf(cls,rid,y,b,text):return mk(row,cls,f'[{x+4},{y}][{x+60},{b}]',text=text,**{'resource-id':'android:id/'+rid})
+            return row,leaf('ImageView','icon',533,589,''),leaf('TextView','text1',596,613,primary),leaf('TextView','text2',613,630,secondary)
+        sibling=cell(192,'Other App','Other Action');row,icon,primary,label=cell(256,c.TEST,c.LABEL)
+        return root,top,grid,band,sibling,row,icon,primary,label
+    def tap(select,first,second,log):
+        w=driver.Wire(None,'0'*32,34);w.sh=lambda *args:log.append(args);w.tap(select(first,second))
+    good=frame()[0];args=[('input','tap','288','621')];out=[];tap(c.tile_pair,good,copy.deepcopy(good),out);assert out==args;passed.append('exact two-line Android resolver item in two frames')
+    def negative(name,change,reason):
+        f=frame();change(f);assert ET.tostring(good)!=ET.tostring(f[0]),name;issued=[]
+        try:tap(c.tile_pair,good,f[0],issued)
+        except AssertionError as e:assert reason in str(e),(name,str(e))
+        else:raise AssertionError('unexpected chooser tap: '+name)
+        assert not issued;rejected.append(name)
+    negative('adjacent package and matching receiver label',lambda f:(f[4][2].set('text',c.TEST),f[7].set('text','other.app')),'two-line receiver identity')
+    negative('same display name from another package',lambda f:f[7].set('text',c.APP),'two-line receiver identity')
+    negative('partial package suffix',lambda f:f[7].set('text',c.TEST+'.extra'),'two-line receiver identity')
+    negative('duplicate receiver label in adjacent item',lambda f:f[4][3].set('text',c.LABEL),'expected one')
+    negative('missing package leaf',lambda f:f[5].remove(f[7]),'two-line receiver identity')
+    negative('wrong package text resource',lambda f:f[7].set('resource-id','android:id/title'),'two-line receiver identity')
+    negative('misplaced receiver label resource',lambda f:f[8].set('resource-id','android:id/text1'),'two-line receiver identity')
+    negative('receiver package is itself another action',lambda f:f[7].set('clickable','true'),'unsafe receiver components')
+    negative('foreign package leaf owner',lambda f:f[7].set('package','foreign.app'),'unsafe receiver components')
+    negative('hidden identity line',lambda f:f[7].set('visible-to-user','false'),'unsafe receiver components')
+    negative('foreign receiver grid owner',lambda f:f[2].set('package','foreign.app'),'unowned or clipped receiver path')
+    negative('wrong grid resource',lambda f:f[2].set('resource-id','android:id/other'),'expected one')
+    negative('whole-row hit target',lambda f:f[5].set('bounds',f[3].get('bounds')),'receiver outside resolver grid')
+    negative('item cannot receive a tap',lambda f:f[5].set('clickable','false'),'wrong resolver item')
+    negative('unexpected extra item control',lambda f:mk(f[5],'Button','[260,531][300,555]',text='Other action',clickable='true'),'two-line receiver identity')
+    negative('foreign description in package cell',lambda f:f[7].set('content-desc','other action'),'unsafe receiver components')
+    negative('adjacent tile covers the label center',lambda f:f[4][0].set('bounds','[192,523][310,640]'),'overlapping receiver target')
+    negative('disabled overlay covers tap',lambda f:mk(f[1],'FrameLayout','[258,603][319,635]',enabled='false'),'overlapping receiver target')
+    negative('receiver item moved while label did not',lambda f:f[5].set('bounds','[258,523][320,640]'),'unstable chooser target')
+    negative('test component moved to a different foreground',lambda f:f[1].set('package',c.APP),'not a system chooser')
+    # A permissive screen-wide matcher passes the positive but joins two different cells.
+    def unsafe(first,second):c.one(second,{owner},text=c.TEST);return c.one(second,{owner},text=c.LABEL)
+    bad=frame();bad[4][2].set('text',c.TEST);bad[7].set('text','other.app');assert ET.tostring(bad[0])!=ET.tostring(good)
+    for test in (good,bad[0]):
+        out=[];tap(unsafe,good,test,out);assert out==args
+    killed.append('screen-wide package/label pairing accepts neighbouring receiver')
+    moved=frame();moved[5].set('bounds','[258,523][320,640]');assert c.bounds(c.tile(good))==c.bounds(c.tile(moved[0])) and ET.tostring(good)!=ET.tostring(moved[0]);out=[];tap(lambda first,last:c.tile(last),good,moved[0],out);assert out==args
+    killed.append('label-only bounds miss a changed chooser item')
+
 def controls():
     passed=[];rejected=[];killed=[];name='rule0123abcd.png'
-    preview_controls(passed,rejected,killed)
+    preview_controls(passed,rejected,killed);chooser_controls(passed,rejected,killed)
     def reject(label,match,fn):
         try:fn()
         except (AssertionError,FileNotFoundError) as exc:

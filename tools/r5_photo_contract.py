@@ -127,11 +127,39 @@ def image_view(root,target):
                      for n in panel.iter('node') if visible(n) and (n.get('content-desc') or n.get('text'))))
     return panel,marks,signature
 
-def tile(root):
-    ns=list(root.iter('node'));need(ns and ns[0].get('package') in SYSTEM,'not a system chooser');owner=ns[0].get('package');label=one(root,{owner},text=LABEL);par={ch:n for n in ns for ch in n};r=label
-    while r.get('clickable')!='true':
-        need(r in par and r.get('package')==owner and r.get('scrollable')!='true','no receiver-only action');r=par[r]
-    sub=list(r.iter('node'));need(r is not ns[0] and len(sub)<=64 and all(v.get('package')==owner and v.get('scrollable')!='true' and not any(k in v.get('class','') for k in ('ListView','GridView','RecyclerView')) and (v is r or v.get('clickable')!='true') and all(v.get(k,'') in ('',LABEL) for k in ('text','content-desc')) for v in sub),'shared receiver tile');return label
+def _receiver_tile(root):
+    tops=root.findall('node');need(len(tops)==1 and tops[0].get('package') in SYSTEM,'not a system chooser')
+    top=tops[0];owner=top.get('package');label=one(top,{owner},text=LABEL)
+    par={ch:n for n in top.iter('node') for ch in n};path=[label]
+    while path[-1] in par:path.append(par[path[-1]])
+    need(all(n.get('package')==owner and visible(n) and contains(n,label) for n in path),'unowned or clipped receiver path')
+    need([n for n in top.iter('node') if n.get('visible-to-user')!='false' and LABEL in (n.get('text'),n.get('content-desc'))]==[label],'ambiguous receiver label')
+    l,t,u,b=bounds(label);x,y=(l+u)//2,(t+b)//2
+    for child,parent in zip(path,path[1:]):
+        for other in parent:
+            if other is child or other.get('visible-to-user')=='false':continue
+            a,v,e,f=bounds(other);need(not (a<=x<e and v<=y<f),'overlapping receiver target')
+    if owner=='com.android.intentresolver':
+        # Android 14 shows both the package and label. Only this exact two-line item is actionable.
+        need(len(path)>=4,'incomplete two-line receiver');row,band,grid=path[1:4]
+        need(row.get('resource-id')=='android:id/item' and row.get('class')=='android.widget.LinearLayout' and row.get('clickable')=='true' and row.get('scrollable')!='true' and not row.get('text') and not row.get('content-desc'),'wrong resolver item')
+        need(band.get('class')=='android.widget.LinearLayout' and band.get('clickable')!='true' and grid is one(top,{owner},**{'class':'android.widget.GridView','resource-id':'android:id/resolver_list'}) and contains(grid,band) and contains(band,row) and bounds(band)!=bounds(row),'receiver outside resolver grid')
+        shape=[('android:id/icon','android.widget.ImageView',''),('android:id/text1','android.widget.TextView',TEST),('android:id/text2','android.widget.TextView',LABEL)]
+        cells=list(row);need(len(cells)==3 and cells[2] is label and [(n.get('resource-id'),n.get('class'),n.get('text','')) for n in cells]==shape,'two-line receiver identity mismatch')
+        need(all(not len(n) and n.get('package')==owner and visible(n) and contains(row,n) and n.get('clickable')=='false' and n.get('scrollable')!='true' and not n.get('content-desc') for n in cells) and bounds(cells[0])[3]<=bounds(cells[1])[1] and bounds(cells[1])[3]<=bounds(label)[1],'unsafe receiver components')
+    else:
+        row=label
+        while row.get('clickable')!='true':
+            need(row in par and row.get('package')==owner and row.get('scrollable')!='true','no receiver-only action');row=par[row]
+        sub=list(row.iter('node'));need(row is not top and len(sub)<=64 and all(v.get('package')==owner and v.get('scrollable')!='true' and not any(k in v.get('class','') for k in ('ListView','GridView','RecyclerView')) and (v is row or v.get('clickable')!='true') and all(v.get(k,'') in ('',LABEL) for k in ('text','content-desc')) for v in sub),'shared receiver tile')
+    stamp=tuple((n.get('package'),n.get('class'),n.get('resource-id',''),n.get('text',''),n.get('content-desc',''),n.get('clickable',''),bounds(n)) for n in row.iter('node'))
+    return label,stamp
+
+def tile(root):return _receiver_tile(root)[0]
+
+def tile_pair(first,second):
+    _,before=_receiver_tile(first);label,after=_receiver_tile(second)
+    need(before==after,'unstable chooser target');return label
 
 DB_FILES=(DB,DB+'-wal',DB+'-shm',DB+'-journal')
 # Read this fixed disposable database before re-picking, in ONE transaction, without killing the
@@ -249,5 +277,5 @@ def replay(f,m,manifest,api):
     for which,checked in [('empty','false'),('checked','true')]:
         ui=readxml(f,'blocks-'+which);one(ui,{APP},text=CHOICE);items=hits(ui,{APP},**{'class':'android.widget.CheckedTextView'});need([(q.get('text'),q.get('checked')) for q in items]==[('1. 图片：'+cap(t)[1],checked)],'only selected public block is offered');
     for tag,chk in [('preview-unchecked','false'),('preview-blocked','false'),('preview-checked','true')]:one(readxml(f,tag),{APP},**{'class':'android.widget.CheckBox','text':CONSENT,'checked':chk})
-    first=tile(readxml(f,'chooser-first'));last=tile(readxml(f,'chooser-click'));need(bounds(first)==bounds(last),'unstable chooser target');
+    tile_pair(readxml(f,'chooser-first'),readxml(f,'chooser-click'));
     wire=(f/'received.zip').read_bytes();parsed=archive(wire,t);need((f/'sender.zip').read_bytes()==wire,'received different bytes');raw=(f/'receipt.json').read_bytes();need((f/'receipt.complete').read_bytes()==digest(raw).encode(),'receiver completion checksum');r=json.loads(raw);expected={'status':'PASS','scope':FORMAT,'api':api,'nonce':t,'source':x['sha'],'run':x['run'],'run_attempt':x['attempt'],'sender_uid':a,'receiver_uid':b,'receiver_package':TEST,'authority':APP+'.exports','action':'android.intent.action.SEND','mime':'application/zip','r5_manifest':manifest,'r5_tree':x['tree'],'doc_sha256':parsed['doc_sha256'],'rgba_sha256':parsed['rgba_sha256'],'observed':[{'name':'PocketTodo-notes.zip','bytes':len(wire),'sha256':digest(wire)}]};need(r.get('readonly_exact') is True and all(r.get(k)==v for k,v in expected.items()),'wrong incoming receipt/identity/grant');return {'pixels':W*H,'members':MEMBERS,'receive_sha256':digest(wire),'receiver_uid':b,'api':api,'nonce':t}

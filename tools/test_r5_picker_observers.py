@@ -83,8 +83,51 @@ x=sqlite3.connect(sys.argv[1]);assert x.execute('PRAGMA journal_mode=DELETE').fe
 def sqlite_scalar(p):
     with contextlib.closing(sqlite3.connect(p.resolve().as_uri()+'?immutable=1&mode=ro',uri=True)) as db:return db.execute('SELECT value FROM revision').fetchone()[0]
 
+def preview_controls(passed,rejected,killed):
+    # Synthetic dialog only. The simulated frame clock avoids real waits or ADB.
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    t='1'*32;a=c.APP;title='Markdown图片包预览';body='# Pocket Todo\n\n![Image](assets/image-1.png)\n\nRule'+t+'\n\n'
+    def frame():
+        r=ET.Element('hierarchy');box='[0,20][320,568]';top=node(r,a,'FrameLayout',box)
+        def section(parent,rid):return node(parent,a,'LinearLayout',box,**{'resource-id':'android:id/'+rid})
+        p=section(top,'parentPanel');h=section(p,'topPanel');label=node(h,a,'TextView','[20,40][300,80]',text=title,**{'resource-id':'android:id/alertTitle'})
+        content=section(p,'customPanel');doc=node(content,a,'TextView','[20,90][300,250]',text=body);asset=node(content,a,'TextView','[20,255][300,290]',text='assets/image-1.png')
+        return r,top,h,label,content,doc,asset
+    def run(g):
+        with tempfile.TemporaryDirectory() as td:
+            w=driver.Wire(Path(td),t,26);w.now=0
+            def next_frame():w.now+=21;w.last=g[0];return w.last
+            def forbidden(*args,**kw):raise AssertionError('preview recognition must not tap or scroll')
+            w.xml=next_frame;w.cmd=forbidden
+            with patch.object(driver,'time',SimpleNamespace(monotonic=lambda:w.now,sleep=lambda delay:None)):w.markdown_preview()
+            assert ET.tostring(c.readxml(Path(td),'markdown-preview-open'))==ET.tostring(g[0])
+    good=frame();run(good);passed.append('exact owned Markdown ZIP preview with this selection')
+    def reject(label,change,message):
+        g=frame();change(g);assert ET.tostring(g[0])!=ET.tostring(good[0]),label
+        try:run(g)
+        except AssertionError as exc:assert message in str(exc),(label,str(exc))
+        else:raise AssertionError('accepted '+label)
+        rejected.append(label)
+    reject('obsolete preview label',lambda g:g[3].set('text','Markdown预览'),'missing ')
+    reject('PDF preview',lambda g:g[3].set('text','PDF预览'),'missing ')
+    reject('document saver instead of note preview',lambda g:g[1].set('package','com.android.documentsui'),'not the foreground note preview')
+    reject('valid title text only in body',lambda g:(g[2].remove(g[3]),g[4].append(g[3])),'outside dialog header')
+    reject('unnamed view instead of dialog title',lambda g:g[3].set('resource-id',''),'missing ')
+    reject('ambiguous dialog titles',lambda g:g[2].append(copy.deepcopy(g[3])),'ambiguous control')
+    reject('rule from another run',lambda g:g[5].set('text',body.replace(t,'2'*32)),'expected one')
+    reject('private caption in preview',lambda g:g[5].set('text',body+'Private'+t[:12]),'expected one')
+    reject('missing selected image entry in preview',lambda g:g[6].set('text','assets/image-2.png'),'expected one')
+    reject('body outside preview contents',lambda g:(g[4].remove(g[5]),g[1].append(g[5])),'expected one')
+    # A title-only implementation would pass the positive, yet accept a stale note.
+    def title_only(w):w.app(text=title);w.save('markdown-preview-open',w.last)
+    with patch.object(driver.Wire,'markdown_preview',title_only):
+        run(good);stale=frame();stale[5].set('text',body.replace(t,'2'*32));run(stale)
+    killed.append('title alone accepts another run\'s rule')
+
 def controls():
     passed=[];rejected=[];killed=[];name='rule0123abcd.png'
+    preview_controls(passed,rejected,killed)
     def reject(label,match,fn):
         try:fn()
         except (AssertionError,FileNotFoundError) as exc:

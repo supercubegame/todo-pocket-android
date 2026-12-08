@@ -64,6 +64,19 @@ class Wire:
             last=[n.get('text') or n.get('content-desc') for n in root.iter('node') if n.get('text') or n.get('content-desc')];time.sleep(.15)
         raise AssertionError('missing '+str(attrs)+' last='+str(last))
     def app(self,tag=None,scroll=False,**attrs):return self.wait({c.APP},attrs,tag,scroll)
+    def markdown_preview(self):
+        # Observe the just-opened dialog without scrolling or touching consent.
+        owner={c.APP}
+        title=self.app(**{'class':'android.widget.TextView','resource-id':'android:id/alertTitle','text':'Markdown图片包预览'})
+        root=self.last;tops=root.findall('node')
+        c.need(len(tops)==1 and tops[0].get('package')==c.APP,'not the foreground note preview')
+        panel=c.one(tops[0],owner,**{'resource-id':'android:id/parentPanel'})
+        head=c.one(panel,owner,**{'resource-id':'android:id/topPanel'})
+        c.need(title in head.iter('node'),'preview title outside dialog header')
+        content=c.one(panel,owner,**{'resource-id':'android:id/customPanel'})
+        c.one(content,owner,**{'class':'android.widget.TextView','text':c.doc(self.t).decode('utf-8')})
+        c.one(content,owner,**{'class':'android.widget.TextView','text':c.MEMBERS[1]})
+        self.save('markdown-preview-open',root)
     def tap(self,n):
         x,y,r,b=c.bounds(n);c.need(c.visible(n),'cannot tap invisible/disabled control');self.sh('input','tap',str((x+r)//2),str((b+y)//2))
     def swipe(self,n,dir):
@@ -191,7 +204,9 @@ def device(f,m,manifest,api):
         d.snap('saved');d.owner(target)
         for i,q in enumerate(bs):
             d.app(scroll=True,**{'content-desc':'note-image-privacy-'+q[1],'text':'非私有图片' if i==1 else '私有图片'});d.app('reopen-'+str(i),scroll=True,text=c.cap(t)[i]);
-        d.stage='ordinary-note-share';d.press('分享此笔记');attrs={'class':'android.widget.CheckedTextView','text':'1. 图片：'+c.cap(t)[1]};d.tap(d.app('blocks-empty',**attrs,checked='false'));d.app('blocks-checked',**attrs,checked='true');d.press('生成预览');d.app(text='Markdown预览');cons={'text':c.CONSENT,'class':'android.widget.CheckBox'};d.app('preview-unchecked',scroll=True,**cons,checked='false');d.press('发送 Markdown 图片包',True);opt=d.app('preview-blocked',scroll=True,**cons,checked='false');d.receiver_clean();d.tap(opt);d.app('preview-checked',scroll=True,**cons,checked='true');d.press('发送 Markdown 图片包',True)
+        d.stage='ordinary-note-share';d.press('分享此笔记');attrs={'class':'android.widget.CheckedTextView','text':'1. 图片：'+c.cap(t)[1]};d.tap(d.app('blocks-empty',**attrs,checked='false'));d.app('blocks-checked',**attrs,checked='true');d.press('生成预览')
+        d.markdown_preview()
+        cons={'text':c.CONSENT,'class':'android.widget.CheckBox'};d.app('preview-unchecked',scroll=True,**cons,checked='false');d.press('发送 Markdown 图片包',True);opt=d.app('preview-blocked',scroll=True,**cons,checked='false');d.receiver_clean();d.tap(opt);d.app('preview-checked',scroll=True,**cons,checked='true');d.press('发送 Markdown 图片包',True)
         # Only the exact unique system-owned test tile is actionable. No direct Intent and no alternate recipient.
         d.stage='system-chooser';n=d.wait(c.SYSTEM,{'text':c.LABEL},'chooser-first');root=d.last;c.tile(root)
         found=d.sh('run-as',c.APP,'find','cache/approved-exports','-type','f','-name','PocketTodo-notes.zip').splitlines();c.need(len(found)==1 and re.fullmatch(r'cache/approved-exports/export-[A-Za-z0-9_-]{1,80}/PocketTodo-notes\.zip',found[0]),'one staged synthetic file');raw=d.private(c.APP,found[0]);transfers['sender.zip']=d.seq;(f/'sender.zip').write_bytes(raw);check=c.archive(raw,t);expect={'source':x['sha'],'run':x['run'],'run_attempt':x['attempt'],'api':api,'nonce':t,'sender':c.APP,'sender_uid':int(a),'receiver_uid':int(b),'mime':'application/zip','files':[{'name':'PocketTodo-notes.zip','bytes':len(raw),'sha256':c.digest(raw)}],'r5_photo':{'tree':x['tree'],'manifest':manifest,'doc_sha256':c.digest(c.doc(t)),'rgba_sha256':c.digest(c.rgba(t,'rule'))}};v=json.dumps(expect,sort_keys=True).encode();d.cmd('shell','-T','run-as '+c.TEST+' sh -c '+shlex.quote('umask 077; set -C; cat >files/expected.json'),data=v);c.need(d.private(c.TEST,'files/expected.json')==v,'receiver-private expectation readback');root2=d.xml();n2=c.tile(root2);c.need(c.bounds(n2)==c.bounds(n),'receiver tile changed before click');d.save('chooser-click',root2);d.tap(n2)

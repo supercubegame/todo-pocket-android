@@ -18,6 +18,8 @@ with tempfile.TemporaryDirectory() as td:
   err=b'wrong plan or insufficient remaining credit';(f/'sql-refused.out').write_bytes(b'');(f/'sql-refused.err').write_bytes(err);m.store(f/'sql-refused.json',{'exit':1,'attempts':1,'stdout':m.sha(b''),'stderr':m.sha(err)});db=sqlite3.connect(f/'result.db');db.execute('PRAGMA foreign_keys=ON');c.define(db)
   for i,(k,o,kind,n) in enumerate([('p1',1,'PLANNED',600),('p2',1,'PLANNED',600),('p3',2,'PLANNED',600),('spend',1,'EXPENSE',2000),('in4',1,'INCOME',400)]):c.row(db,k,o,kind,n,i)
   db.executescript(c.SQL.read_text());c.link(db,'ok',1,'p2','in4',400);db.execute('CREATE TABLE r5_witness(nonce TEXT,source TEXT)');db.execute('INSERT INTO r5_witness VALUES(?,?)',(nonce,x['sha']));db.commit();db.close()
+  from test_r5_photo import fixture
+  fixture(f/'photo', m.load(m.P/'pair.json'),dig,api)
  with contextlib.redirect_stdout(io.StringIO()):m.report()
  good.append('full production report on simulated non-APK fixture only')
  hostfile=p/'results/host/host.json';old=hostfile.read_bytes();wrong=dict(host_fixture,sqlite=list(range(20)));m.store(hostfile,wrong)
@@ -39,4 +41,6 @@ with tempfile.TemporaryDirectory() as td:
   except (AssertionError,FileNotFoundError):killed.append(name)
   else:raise AssertionError('raw report mutant survived '+name)
   d.write_bytes(old)
+ from test_r5_photo import negatives
+ killed.extend(negatives(f/'photo',other/'photo',m.load(m.P/'pair.json'),dig,34,m.report))
 print(json.dumps({'synthetic_positive':good,'synthetic_negative':killed,'scope':'non-APK report test only'},indent=2))

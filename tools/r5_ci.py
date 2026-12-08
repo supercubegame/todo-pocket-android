@@ -10,7 +10,8 @@ from verify_schema3 import registration
 
 ROOT=c.ROOT; E=Path('r5-evidence'); P=Path('r5-pair'); PKG='com.supercubegame.pockettodo.v12.preview'
 NAMES={'app.apk':PKG,'test.apk':PKG+'.test'}; PROD_CERT='d6f2825087e90a73e446a5047ef35e19194cc29aa01d08d304ee22649d046749'
-PHASES=['draft_font_baseline','ledger_changes','r5_sqlite_copy']; need=c.check
+import r5_photo_contract as photo
+PHASES=['draft_font_baseline','ledger_changes','r5_sqlite_copy',photo.PHASE]; need=c.check
 
 def sha(b): return hashlib.sha256(b).hexdigest()
 def h(p): return sha(p.read_bytes())
@@ -41,6 +42,8 @@ def seal():
         hits=list((Path('build/outputs/apk')/sub).glob('*.apk'));need(len(hits)==1,'one built APK per role');p=hits[0]
         badge=run('badging-'+name,[tools/'aapt','dump','badging',p],30).decode();need(badge.startswith("package: name='"+pkg+"'"),'wrong package')
         if name=='app.apk':need('application-debuggable' in badge and "sdkVersion:'26'" in badge,'candidate is not expected preview')
+        xml=run('manifest-'+name,[tools/'aapt','dump','xmltree',p,'AndroidManifest.xml'],30).decode()
+        need((photo.ACT in xml)==(name=='test.apk') and (photo.LABEL in xml)==(name=='test.apk'),'receiver must exist only in test APK')
         sig=run('verify-'+name,[tools/'apksigner','verify','--print-certs',p],30).decode();cert=re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$',sig,re.M);need(len(cert)==1 and cert[0]!=PROD_CERT,'wrong signing role');certs+=cert
         shutil.copyfile(p,P/name);files[name]={'package':pkg,'bytes':p.stat().st_size,'sha256':h(p)}
     need(certs[0]==certs[1],'APK signers differ');store(P/'pair.json',dict(identity=x,cert=certs[0],files=files,release_ready=False));digest=h(P/'pair.json')
@@ -78,7 +81,9 @@ def device():
         for i,(k,owner,kind,n) in enumerate([('p1',1,'PLANNED',600),('p2',1,'PLANNED',600),('p3',2,'PLANNED',600),('spend',1,'EXPENSE',2000)]):c.row(db,k,owner,kind,n,i)
         db.commit();db.close();run('push-fixture',a+['push',f,dbfile],30);cmd=a+['shell','-T','sqlite3','-batch','-bail',dbfile];prefix=b'PRAGMA foreign_keys=ON;\n';cash="INSERT INTO ledger VALUES('in4',1,'2026-12-08','INCOME',400,'','fixture',4);"
         out=run('sql-seed',cmd,30,prefix+c.SQL.read_bytes()+f"\nBEGIN;{cash} INSERT INTO r5_links VALUES('ok',1,'p2','in4',400);CREATE TABLE r5_witness(nonce TEXT,source TEXT); INSERT INTO r5_witness VALUES('{nonce}','{x['sha']}');COMMIT; SELECT '{nonce}',sqlite_version();\n".encode());need(re.fullmatch(re.escape(nonce)+r'\|\d+\.\d+\.\d+(?:\.\d+)?',out.decode().strip()),'no device sqlite execution')
-        wrong=cash.replace("'in4'","'bad'").replace('400','201').replace("'fixture',4","'fixture',5");run('sql-refused',cmd,30,prefix+f"BEGIN;{wrong} INSERT INTO r5_links VALUES('bad',1,'p2','bad',201);COMMIT;\n".encode(),'wrong plan or insufficient remaining credit');run('pull-db',a+['pull',dbfile,E/'result.db'],30);db_replay(E/'result.db',nonce,x['sha']);rec['phases'].append(PHASES[2]);rec['status']='PASS'
+        wrong=cash.replace("'in4'","'bad'").replace('400','201').replace("'fixture',4","'fixture',5");run('sql-refused',cmd,30,prefix+f"BEGIN;{wrong} INSERT INTO r5_links VALUES('bad',1,'p2','bad',201);COMMIT;\n".encode(),'wrong plan or insufficient remaining credit');run('pull-db',a+['pull',dbfile,E/'result.db'],30);db_replay(E/'result.db',nonce,x['sha']);rec['phases'].append(PHASES[2]);
+        from r5_photo_device import device as receive
+        receive(E/'photo',m,os.environ['MANIFEST'],api);rec['phases'].append(photo.PHASE);rec['status']='PASS'
     finally:store(E/'lane.json',rec)
 
 def validate_lane(r,api,m,digest):
@@ -117,7 +122,8 @@ def report():
         for phase in PHASES[:2]:
             raw=(f/(phase+'.out')).read_bytes();meta=load(f/(phase+'.json'));need(meta['stdout']==sha(raw) and meta['exit']==0 and meta['attempts']==1,'invalid raw instrumentation');text=raw.decode();need(text.splitlines().count('R5_RUNTIME '+r['nonce']+' '+x['sha']+' '+phase)==1,'stale raw log');(_baseline_raw(text,api,r['nonce'],'original') if phase==PHASES[0] else ledger_parse(text,api))
         db_replay(f/'result.db',r['nonce'],x['sha']);bad=load(f/'sql-refused.json');out=(f/'sql-refused.out').read_bytes();err=(f/'sql-refused.err').read_bytes();need(bad['exit']!=0 and bad['attempts']==1 and bad['stdout']==sha(out) and bad['stderr']==sha(err) and b'wrong plan or insufficient remaining credit' in out+err,'negative control absent')
-    s=f"R5 kickoff `{x['sha'][:12]}`: API 26 + 34 installed identical preview bytes; ledger regression, font baseline and isolated SQL copy only. Not full v1.3, release or upgrade. App SHA-256 `{m['files']['app.apk']['sha256']}`. Run {x['run']}/{x['attempt']}.";print(s)
+        photo.replay(f/'photo',m,digest,api)
+    s=f"R5 preview `{x['sha'][:12]}`: API 26 + 34 installed identical preview bytes. Ledger, font and isolated SQL retained. Both ordinary system picker/restart/explicit selection paths verified from the distinct-UID receiver's ZIP. Not a phone, release or upgrade. App SHA-256 `{m['files']['app.apk']['sha256']}`. Run {x['run']}/{x['attempt']}.";print(s)
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:print(s,file=f)
 
 if __name__=='__main__':{'seal':seal,'device':device,'host':host,'report':report}[sys.argv[1]]()

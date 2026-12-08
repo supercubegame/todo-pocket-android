@@ -60,6 +60,7 @@ jobs:
           echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $RUNNER_TEMP/g.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/g.zip" -d "$RUNNER_TEMP"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          python3 tools/r5_photo_device.py prepare >r5-evidence/photo-test-inputs.json
           args=("$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --no-build-cache --console=plain assembleDebug assembleDebugAndroidTest lintDebug)
           printf '%q ' "${args[@]}" >r5-evidence/gradle.argv
           rc=0; timeout 1800 "${args[@]}" || rc=$?; echo "$rc" >r5-evidence/gradle.exit; exit "$rc"

@@ -125,6 +125,61 @@ def preview_controls(passed,rejected,killed):
         run(good);stale=frame();stale[5].set('text',body.replace(t,'2'*32));run(stale)
     killed.append('title alone accepts another run\'s rule')
 
+    # Exercise the same entry point the device uses; only the final input is recorded here.
+    def send_frame(text='发送 MARKDOWN 图片包',state='false'):
+        r,top,head,title_node,body,*_=frame()
+        cb=node(body,a,'CheckBox','[20,320][300,360]',text=c.CONSENT,checkable='true',clickable='true',checked=state)
+        send=node(body,a,'Button','[20,370][300,420]',text=text,clickable='true')
+        return r,top,title_node,body,cb,send
+    def send(g,expected,taps):
+        w=driver.Wire(None,t,26);now=[0];w.swipe=forbidden_swipe
+        def xml():now[0]+=21;w.last=g[0];return w.last
+        def sh(*args):
+            assert args[:2]==('input','tap') and len(args)==4,'unexpected test input';taps.append(args[2:])
+        w.xml=xml;w.sh=sh
+        with patch.object(driver,'time',SimpleNamespace(monotonic=lambda:now[0],sleep=lambda _:None)):
+            w.press_preview_send(expected)
+    def forbidden_swipe(*args):raise AssertionError('synthetic fixed frame has no scrollable area')
+    for label in ('发送 Markdown 图片包','发送 MARKDOWN 图片包'):
+        for expected in (False,True):
+            g=send_frame(label,str(expected).lower());before=ET.tostring(g[0]);taps=[];send(g,expected,taps)
+            assert taps==[('160','395')] and ET.tostring(g[0])==before
+            passed.append('exact send button '+label+' checked='+str(expected))
+    def refuse(label,change,message,expected=False):
+        g=send_frame();before=ET.tostring(g[0]);change(g);assert ET.tostring(g[0])!=before; taps=[]
+        try:send(g,expected,taps)
+        except AssertionError as exc:assert message in str(exc),(label,str(exc))
+        else:raise AssertionError('accepted '+label)
+        assert not taps,label;rejected.append(label)
+    refuse('generic partial send text',lambda g:g[5].set('text','发送'),'missing ')
+    refuse('unobserved mixed-case label',lambda g:g[5].set('text','发送 MarkDown 图片包'),'missing ')
+    refuse('PDF send action',lambda g:g[5].set('text','发送 PDF'),'missing ')
+    refuse('same label in plain text',lambda g:g[5].set('class','android.widget.TextView'),'not the preview send button')
+    refuse('same label in dialog footer',lambda g:(g[3].remove(g[5]),g[1].append(g[5])),'not the preview send button')
+    refuse('nonclickable send',lambda g:g[5].set('clickable','false'),'not the preview send button')
+    refuse('disabled send',lambda g:g[5].set('enabled','false'),'missing ')
+    refuse('hidden send',lambda g:g[5].set('visible-to-user','false'),'missing ')
+    refuse('send outside visible panel',lambda g:g[5].set('bounds','[2,570][300,610]'),'not the preview send button')
+    refuse('duplicate send label variants',lambda g:(g[3].append(copy.deepcopy(g[5])),g[3][-1].set('text','发送 Markdown 图片包')),'ambiguous Markdown send label')
+    refuse('foreign send control',lambda g:g[5].set('package','other.app'),'not the preview send button')
+    refuse('send over wrong foreground window',lambda g:g[1].set('package','android'),'not the foreground note preview')
+    refuse('send on other preview format',lambda g:g[2].set('text','PDF预览'),'expected one')
+    refuse('no visible consent',lambda g:g[3].remove(g[4]),'missing ')
+    refuse('ambiguous consent',lambda g:g[3].append(copy.deepcopy(g[4])),'ambiguous preview consent')
+    refuse('unchecked test unexpectedly preapproved',lambda g:g[4].set('checked','true'),'unexpected preview consent state')
+    refuse('non-checkable consent',lambda g:g[4].set('checkable','false'),'unexpected preview consent state')
+    taps=[]
+    try:send(send_frame(),True,taps)
+    except AssertionError as exc:assert 'unexpected preview consent state' in str(exc)
+    else:raise AssertionError('final send accepted without checked consent')
+    assert not taps;rejected.append('final send without explicit consent')
+    # A text-only fix accepts the genuine sample AND the tempting non-button.
+    def text_only(w,checked):w.press('发送 MARKDOWN 图片包',True)
+    with patch.object(driver.Wire,'press_preview_send',text_only):
+        g=send_frame();taps=[];send(g,False,taps);assert taps==[('160','395')]
+        g[5].set('class','android.widget.TextView');taps=[];send(g,False,taps);assert taps==[('160','395')]
+    killed.append('uppercase text alone clicks a non-button')
+
 def controls():
     passed=[];rejected=[];killed=[];name='rule0123abcd.png'
     preview_controls(passed,rejected,killed)

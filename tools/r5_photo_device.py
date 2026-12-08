@@ -10,6 +10,16 @@ from verify_schema3 import signal_target_identity
 JAVA_PATH='src/androidTest/java/com/supercubegame/pockettodo/exportprobe/ReceiverActivity.java'
 MAN_PATH='src/androidTest/AndroidManifest.xml'
 A='http://schemas.android.com/apk/res/android'
+PREVIEW_TITLE={'class':'android.widget.TextView','resource-id':'android:id/alertTitle','text':'Markdown图片包预览'}
+SEND_LABELS=('发送 Markdown 图片包','发送 MARKDOWN 图片包')
+
+def preview_body(root,title):
+    owner={c.APP};tops=root.findall('node')
+    c.need(len(tops)==1 and tops[0].get('package')==c.APP,'not the foreground note preview')
+    panel=c.one(tops[0],owner,**{'resource-id':'android:id/parentPanel'})
+    head=c.one(panel,owner,**{'resource-id':'android:id/topPanel'})
+    c.need(title in head.iter('node'),'preview title outside dialog header')
+    return c.one(panel,owner,**{'resource-id':'android:id/customPanel'})
 
 def inputs():
     # Same checked receiver loop as paged exports: no new ContentResolver transport or test app build.
@@ -47,10 +57,10 @@ class Wire:
         name='/data/local/tmp/r5-'+self.t+'-'+str(self.seq)+'.xml';line='uiautomator dump '+name+' >/dev/null && cat '+name
         raw=self.cmd('exec-out',line,timeout=20);self.last=ET.fromstring(raw);return self.last
     def save(self,k,root):ET.ElementTree(root).write(self.f/(k+'.xml'),encoding='utf-8',xml_declaration=True)
-    def wait(self,owners,attrs,tag=None,scroll=False):
+    def wait(self,owners,attrs,tag=None,scroll=False,*,select=None):
         end=time.monotonic()+40;attempted=set();last=None
         while time.monotonic()<end:
-            root=self.xml();hits=c.hits(root,owners,**attrs);c.need(len(hits)<=1,'ambiguous control '+str(attrs));
+            root=self.xml();hits=c.hits(root,owners,**attrs) if select is None else select(root);c.need(len(hits)<=1,'ambiguous control '+str(attrs));
             if hits:
                 if tag:self.save(tag,root)
                 return hits[0]
@@ -67,16 +77,31 @@ class Wire:
     def markdown_preview(self):
         # Observe the just-opened dialog without scrolling or touching consent.
         owner={c.APP}
-        title=self.app(**{'class':'android.widget.TextView','resource-id':'android:id/alertTitle','text':'Markdown图片包预览'})
-        root=self.last;tops=root.findall('node')
-        c.need(len(tops)==1 and tops[0].get('package')==c.APP,'not the foreground note preview')
-        panel=c.one(tops[0],owner,**{'resource-id':'android:id/parentPanel'})
-        head=c.one(panel,owner,**{'resource-id':'android:id/topPanel'})
-        c.need(title in head.iter('node'),'preview title outside dialog header')
-        content=c.one(panel,owner,**{'resource-id':'android:id/customPanel'})
+        title=self.app(**PREVIEW_TITLE)
+        root=self.last;content=preview_body(root,title)
         c.one(content,owner,**{'class':'android.widget.TextView','text':c.doc(self.t).decode('utf-8')})
         c.one(content,owner,**{'class':'android.widget.TextView','text':c.MEMBERS[1]})
         self.save('markdown-preview-open',root)
+    def press_preview_send(self,checked):
+        # Only this Android Button gets an all-caps variant. Never use a generic
+        # text fold, tap a caption, or set consent as a side effect of finding it.
+        owner={c.APP}
+        def select(root):
+            body=preview_body(root,c.one(root,owner,**PREVIEW_TITLE))
+            targets=[n for n in root.iter('node') if c.visible(n) and n.get('text') in SEND_LABELS]
+            c.need(len(targets)<=1,'ambiguous Markdown send label')
+            if not targets:return []
+            n=targets[0]
+            c.need(n in body.iter('node') and c.contains(body,n) and n.get('package')==c.APP
+                   and n.get('class')=='android.widget.Button' and n.get('clickable')=='true','not the preview send button')
+            checks=c.hits(body,owner,text=c.CONSENT,**{'class':'android.widget.CheckBox'})
+            c.need(len(checks)<=1,'ambiguous preview consent')
+            if not checks:return []
+            check=checks[0]
+            c.need(c.contains(body,check) and check.get('checkable')=='true' and check.get('clickable')=='true'
+                   and check.get('checked')==str(checked).lower(),'unexpected preview consent state')
+            return [n]
+        self.tap(self.wait(owner,{'text':SEND_LABELS},scroll=True,select=select))
     def tap(self,n):
         x,y,r,b=c.bounds(n);c.need(c.visible(n),'cannot tap invisible/disabled control');self.sh('input','tap',str((x+r)//2),str((b+y)//2))
     def swipe(self,n,dir):
@@ -206,7 +231,10 @@ def device(f,m,manifest,api):
             d.app(scroll=True,**{'content-desc':'note-image-privacy-'+q[1],'text':'非私有图片' if i==1 else '私有图片'});d.app('reopen-'+str(i),scroll=True,text=c.cap(t)[i]);
         d.stage='ordinary-note-share';d.press('分享此笔记');attrs={'class':'android.widget.CheckedTextView','text':'1. 图片：'+c.cap(t)[1]};d.tap(d.app('blocks-empty',**attrs,checked='false'));d.app('blocks-checked',**attrs,checked='true');d.press('生成预览')
         d.markdown_preview()
-        cons={'text':c.CONSENT,'class':'android.widget.CheckBox'};d.app('preview-unchecked',scroll=True,**cons,checked='false');d.press('发送 Markdown 图片包',True);opt=d.app('preview-blocked',scroll=True,**cons,checked='false');d.receiver_clean();d.tap(opt);d.app('preview-checked',scroll=True,**cons,checked='true');d.press('发送 Markdown 图片包',True)
+        cons={'text':c.CONSENT,'class':'android.widget.CheckBox'}
+        d.app('preview-unchecked',scroll=True,**cons,checked='false');d.press_preview_send(False)
+        opt=d.app('preview-blocked',scroll=True,**cons,checked='false');d.receiver_clean();d.tap(opt)
+        d.app('preview-checked',scroll=True,**cons,checked='true');d.press_preview_send(True)
         # Only the exact unique system-owned test tile is actionable. No direct Intent and no alternate recipient.
         d.stage='system-chooser';n=d.wait(c.SYSTEM,{'text':c.LABEL},'chooser-first');root=d.last;c.tile(root)
         found=d.sh('run-as',c.APP,'find','cache/approved-exports','-type','f','-name','PocketTodo-notes.zip').splitlines();c.need(len(found)==1 and re.fullmatch(r'cache/approved-exports/export-[A-Za-z0-9_-]{1,80}/PocketTodo-notes\.zip',found[0]),'one staged synthetic file');raw=d.private(c.APP,found[0]);transfers['sender.zip']=d.seq;(f/'sender.zip').write_bytes(raw);check=c.archive(raw,t);expect={'source':x['sha'],'run':x['run'],'run_attempt':x['attempt'],'api':api,'nonce':t,'sender':c.APP,'sender_uid':int(a),'receiver_uid':int(b),'mime':'application/zip','files':[{'name':'PocketTodo-notes.zip','bytes':len(raw),'sha256':c.digest(raw)}],'r5_photo':{'tree':x['tree'],'manifest':manifest,'doc_sha256':c.digest(c.doc(t)),'rgba_sha256':c.digest(c.rgba(t,'rule'))}};v=json.dumps(expect,sort_keys=True).encode();d.cmd('shell','-T','run-as '+c.TEST+' sh -c '+shlex.quote('umask 077; set -C; cat >files/expected.json'),data=v);c.need(d.private(c.TEST,'files/expected.json')==v,'receiver-private expectation readback');root2=d.xml();n2=c.tile(root2);c.need(c.bounds(n2)==c.bounds(n),'receiver tile changed before click');d.save('chooser-click',root2);d.tap(n2)

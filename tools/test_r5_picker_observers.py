@@ -314,6 +314,72 @@ def controls():
         with patch.object(c,'document_pair',by_name):
             assert pick(x)==[(66,302,142,324)];reject('text-only picker mutation','action issued on a non-file title',contract);killed.append('text-only file picker')
     passed.extend(companion_controls())
+    hp,hr=handoff_controls();passed.extend(hp);rejected.extend(hr)
     return {'synthetic_observer_positives':passed,'synthetic_observer_refusals':rejected,'witnessed_code_mutations':killed}
+
+def handoff_controls():
+    """Real Java marker bytes and independent host doubles. Never a device receipt."""
+    import shlex
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import r5_receiver_trace as trace
+    from verify_paged_exports import _RECEIVER_WAIT
+    passed=[];rejected=[];nonce='b'*32;uid=10193;expected=b'current synthetic expectation';sha=c.digest(expected)
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td);src=driver.inputs()[driver.JAVA_PATH].decode();rawhash=src[src.index('private static String hex('):src.index('/** Decode ordinary')]
+        assert src.count(trace.HELPER)==1 and src.count('r5Enter(getFilesDir().toPath(),Process.myUid());')==1
+        start=src.index(trace.ON_CREATE);assert start<src.index('r5Enter(getFilesDir().toPath()',start)<src.index('final Intent received=getIntent()',start)<src.index('new Thread(',start)
+        j=root/'EntryHost.java';j.write_text('import java.io.*;import java.nio.file.*;import java.nio.charset.StandardCharsets;import java.security.*;import java.util.*;class EntryHost{'+rawhash+trace.HELPER+'''
+ public static void main(String[] a)throws Exception{
+  Path root=Path.of(a[0]),e=root.resolve("expected.json"),m=root.resolve("r5-entry.txt");
+  r5Enter(root,10193); if(Files.exists(m))throw new AssertionError("absent expectation");
+  Files.write(e,new byte[0]);r5Enter(root,10193);if(Files.exists(m))throw new AssertionError("empty input");
+  Files.write(e,new byte[65536]);r5Enter(root,10193);if(Files.exists(m))throw new AssertionError("oversized input");
+  Files.writeString(e,"current synthetic expectation");r5Enter(root,9999);if(Files.exists(m))throw new AssertionError("low UID");
+  r5Enter(root,10193);byte[] first=Files.readAllBytes(m);Files.writeString(e,"other attempt");
+  try{r5Enter(root,10193);throw new AssertionError("overwrote first entry");}catch(FileAlreadyExistsException good){}
+  if(!Arrays.equals(first,Files.readAllBytes(m)))throw new AssertionError("changed first entry");
+ }}''');subprocess.run(['java',str(j),str(root)],check=True,capture_output=True,timeout=40)
+        raw=(root/trace.ENTRY).read_bytes();assert raw==f'R5_ENTRY_V1 {uid} {sha}\n'.encode() and trace.entry_state([trace.ENTRY],raw,uid,sha)=='entered-this-share' and not (root/'receipt.complete').exists() and not (root/'receipt.json').exists();passed.extend(['real exclusive Java entry binds expected bytes and receiver UID','entry hook precedes receiver worker but does not publish a receipt'])
+        for label,names,b,u,h in [('no entry',["expected.json"],None,uid,sha),('wrong receiver UID',[trace.ENTRY],raw,uid+1,sha),('previous expectation',[trace.ENTRY],raw,uid,c.digest(b'other')),('partial entry',[trace.ENTRY],raw[:-1],uid,sha),('empty directory',[],None,uid,sha)]:
+            assert trace.entry_state(names,b,u,h)==('not-observed' if trace.ENTRY not in names else 'unbound-marker');rejected.append(label+' not positive lifecycle evidence')
+        class Commands:
+            def __init__(self,folder,t,api):self.f=folder;assert t==nonce and api in (26,34)
+            def cmd(self,*args,timeout):
+                if self.f.name=='window':
+                    k='/data/local/tmp/r5-post-choice-'+nonce+'.xml';assert args==('exec-out','uiautomator dump '+k+' >/dev/null && cat '+k) and timeout==8;return ('<hierarchy><node package="'+c.APP+'"/></hierarchy>').encode()
+                if args==('shell','-n','-T','run-as',c.TEST,'ls','files'):
+                    assert timeout==5
+                    if self.f.parent.parent.name=='denied':raise OSError('fixture could not list receiver files')
+                    return (trace.ENTRY+'\nexpected.json\n').encode()
+                assert args==('exec-out','run-as',c.TEST,'cat','files/'+trace.ENTRY) and timeout==5;return raw
+        def run(api,label):
+            d=SimpleNamespace(f=root/label,t=nonce,api=api,seq=330);tr=trace.Trace(d,Commands,uid,sha);tr.start();tr.finish();assert d.seq==330;return tr,c.load(tr.f/'summary.json')
+        tr,z=run(34,'window');assert z['entry']=='entered-this-share' and z['target_tap_command']==330 and z['window_observer']=='see-window.json' and c.load(tr.f/'window.json')['window']=='sender';passed.append('post-tap sender window coexists with real entry, neither means ZIP receipt')
+        tr,z=run(26,'singleline');assert z['entry']=='entered-this-share' and z['window_observer']=='not-requested' and not (tr.f/'window').exists();passed.append('Android 8 has no supplementary UI command')
+        tr,z=run(34,'denied');assert z['entry']=='unavailable' and 'fixture could not list' in z['error'];rejected.append('receiver directory read failure not an empty directory')
+        fake=SimpleNamespace(sh=lambda *a:trace.ENTRY if a[-2:]==('ls','files') else '')
+        try:driver.Wire.receiver_clean(fake)
+        except AssertionError as e:assert 'preexisting receive evidence' in str(e)
+        else:raise AssertionError('stale private entry accepted')
+        rejected.append('entry predating tap refused')
+        class OriginalWait:
+            def __init__(self,ok):self.seq=329;self.calls=[];self.ok=ok
+            def tap(self,node):assert node=='validated tile';self.calls.append('tap');self.seq+=1
+            def cmd(self,*args,timeout):
+                self.calls.append('wait');assert self.stage=='independent-receiver' and timeout==75 and args==('shell','-n','-T','run-as '+c.TEST+' sh -c '+shlex.quote(_RECEIVER_WAIT));self.seq+=1
+                if self.ok:return b'original marker'
+                raise AssertionError('independent-receiver rc=75 ')
+        for ok in (True,False):
+            w=OriginalWait(ok)
+            with patch.object(trace,'Trace',side_effect=OSError('side diagnostic not available')),contextlib.redirect_stderr(io.StringIO()):
+                if ok:assert driver.observe_then_wait(w,'validated tile',expected,uid)==b'original marker'
+                else:
+                    try:driver.observe_then_wait(w,'validated tile',expected,uid)
+                    except AssertionError as e:assert str(e)=='independent-receiver rc=75 '
+                    else:raise AssertionError('missing original red')
+            assert w.calls==['tap','wait'] and w.seq==331
+        passed.append('one validated tap and original wait on success or rc75');rejected.append('failed observation cannot replace original rc75 or imply reception')
+    return passed,rejected
 
 if __name__=='__main__':print(json.dumps(controls(),ensure_ascii=False,indent=2))

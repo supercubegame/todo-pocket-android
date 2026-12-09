@@ -3,6 +3,7 @@ import json, os, re, shlex, subprocess, sys, time, traceback
 from pathlib import Path
 from xml.etree import ElementTree as ET
 import r5_photo_contract as c
+import r5_receiver_trace as handoff
 from verify_paged_exports import RECEIVER_JAVA, _RECEIVER_WAIT
 from verify_process_control import snapshot_stop26, stop_verified, wait_old_absent
 from verify_schema3 import signal_target_identity
@@ -25,7 +26,7 @@ def inputs():
     # Same checked receiver loop as paged exports: no new ContentResolver transport or test app build.
     hook='if(md){out.put("markdown_archive",inspectMarkdown('
     c.need(RECEIVER_JAVA.count(hook)==1,'shared receiver hook changed');extra='if(md && e.has("r5_photo")){com.supercubegame.pockettodo.R5PhotoEvidence.keep(this,uri,e,captured.toByteArray(),out);}else '
-    src=RECEIVER_JAVA.replace(hook,extra+hook,1)
+    src=handoff.instrument(RECEIVER_JAVA.replace(hook,extra+hook,1))
     manifest=f'''<manifest xmlns:android="{A}">
     <queries><package android:name="{c.APP}" /></queries>
     <application><activity android:name="{c.ACT}" android:label="{c.LABEL}" android:exported="true">
@@ -177,7 +178,7 @@ class Wire:
         return c.states(self.f,stage)
     def receiver_clean(self):
         # A fresh test APK may already have unrelated private files. Never delete or reuse any of our fixed receipt paths.
-        self.sh('run-as',c.TEST,'mkdir','-p','files');ls=self.sh('run-as',c.TEST,'ls','files').splitlines();c.need(not set(ls)&{'expected.json','receipt.json','receipt.complete','r5-received.zip'},'preexisting receive evidence')
+        self.sh('run-as',c.TEST,'mkdir','-p','files');ls=self.sh('run-as',c.TEST,'ls','files').splitlines();c.need(not set(ls)&set(handoff.KNOWN),'preexisting receive evidence')
     def note_selected(self,note):self.app(**{'content-desc':'note-selected-id','text':note})
 
 def keep_failure(d,exc,trace):
@@ -195,6 +196,15 @@ def keep_failure(d,exc,trace):
             c.put(d.f/'copy-comparison.json',{'scope':'diagnostic only, NOT Android acceptance','context':ctx,'before':relevant(pre),'after':relevant(post)})
         keep('stopped-copy-comparison',diagnostic)
     if errors:keep('diagnostic-errors',lambda:c.put(d.f/'diagnostic-errors.json',errors))
+
+def observe_then_wait(d,checked_tile,expect,uid):
+    d.tap(checked_tile)
+    d.stage='independent-receiver'
+    try:
+        d.handoff_trace=handoff.Trace(d,Wire,uid,c.digest(expect))
+        d.handoff_trace.start()
+    except Exception as diag:print('secondary handoff observer start: '+repr(diag),file=sys.stderr)
+    return d.cmd('shell','-n','-T','run-as '+c.TEST+' sh -c '+shlex.quote(_RECEIVER_WAIT),timeout=75)
 
 def device(f,m,manifest,api):
     t=c.token(m,manifest,api);c.need(os.environ.get('GITHUB_ACTIONS')=='true' and os.environ['CANDIDATE']==m['identity']['sha'] and os.environ['TEST_API']==str(api),'CI preview only');f.mkdir();d=Wire(f,t,api);x=m['identity'];s={'identity':x,'manifest':manifest,'api':api,'nonce':t,'package':c.APP,'receiver':c.TEST};c.put(f/'scope.json',s)
@@ -237,12 +247,16 @@ def device(f,m,manifest,api):
         d.app('preview-checked',scroll=True,**cons,checked='true');d.press_preview_send(True)
         # Only the exact unique system-owned test tile is actionable. No direct Intent and no alternate recipient.
         d.stage='system-chooser';d.wait(c.SYSTEM,{'text':c.LABEL},'chooser-first');root=d.last;c.tile(root)
-        found=d.sh('run-as',c.APP,'find','cache/approved-exports','-type','f','-name','PocketTodo-notes.zip').splitlines();c.need(len(found)==1 and re.fullmatch(r'cache/approved-exports/export-[A-Za-z0-9_-]{1,80}/PocketTodo-notes\.zip',found[0]),'one staged synthetic file');raw=d.private(c.APP,found[0]);transfers['sender.zip']=d.seq;(f/'sender.zip').write_bytes(raw);check=c.archive(raw,t);expect={'source':x['sha'],'run':x['run'],'run_attempt':x['attempt'],'api':api,'nonce':t,'sender':c.APP,'sender_uid':int(a),'receiver_uid':int(b),'mime':'application/zip','files':[{'name':'PocketTodo-notes.zip','bytes':len(raw),'sha256':c.digest(raw)}],'r5_photo':{'tree':x['tree'],'manifest':manifest,'doc_sha256':c.digest(c.doc(t)),'rgba_sha256':c.digest(c.rgba(t,'rule'))}};v=json.dumps(expect,sort_keys=True).encode();d.cmd('shell','-T','run-as '+c.TEST+' sh -c '+shlex.quote('umask 077; set -C; cat >files/expected.json'),data=v);c.need(d.private(c.TEST,'files/expected.json')==v,'receiver-private expectation readback');root2=d.xml();n2=c.tile_pair(root,root2);d.save('chooser-click',root2);d.tap(n2)
-        d.stage='independent-receiver';marker=d.cmd('shell','-n','-T','run-as '+c.TEST+' sh -c '+shlex.quote(_RECEIVER_WAIT),timeout=75);transfers['receipt.complete']=d.seq;(f/'receipt.complete').write_bytes(marker);received=d.private(c.TEST,'files/receipt.json');transfers['receipt.json']=d.seq;(f/'receipt.json').write_bytes(received);c.need(c.digest(received).encode()==marker and json.loads(received).get('status')=='PASS','receiver rejected: '+received[:1000].decode(errors='replace'));(f/'received.zip').write_bytes(d.private(c.TEST,'files/r5-received.zip'));transfers['received.zip']=d.seq;c.put(f/'transfers.json',transfers);d.stage='post-share-readback';d.snap('after');return c.replay(f,m,manifest,api)
+        found=d.sh('run-as',c.APP,'find','cache/approved-exports','-type','f','-name','PocketTodo-notes.zip').splitlines();c.need(len(found)==1 and re.fullmatch(r'cache/approved-exports/export-[A-Za-z0-9_-]{1,80}/PocketTodo-notes\.zip',found[0]),'one staged synthetic file');raw=d.private(c.APP,found[0]);transfers['sender.zip']=d.seq;(f/'sender.zip').write_bytes(raw);check=c.archive(raw,t);expect={'source':x['sha'],'run':x['run'],'run_attempt':x['attempt'],'api':api,'nonce':t,'sender':c.APP,'sender_uid':int(a),'receiver_uid':int(b),'mime':'application/zip','files':[{'name':'PocketTodo-notes.zip','bytes':len(raw),'sha256':c.digest(raw)}],'r5_photo':{'tree':x['tree'],'manifest':manifest,'doc_sha256':c.digest(c.doc(t)),'rgba_sha256':c.digest(c.rgba(t,'rule'))}};v=json.dumps(expect,sort_keys=True).encode();d.cmd('shell','-T','run-as '+c.TEST+' sh -c '+shlex.quote('umask 077; set -C; cat >files/expected.json'),data=v);c.need(d.private(c.TEST,'files/expected.json')==v,'receiver-private expectation readback');root2=d.xml();n2=c.tile_pair(root,root2);d.save('chooser-click',root2)
+        marker=observe_then_wait(d,n2,v,int(b));transfers['receipt.complete']=d.seq;(f/'receipt.complete').write_bytes(marker);received=d.private(c.TEST,'files/receipt.json');transfers['receipt.json']=d.seq;(f/'receipt.json').write_bytes(received);c.need(c.digest(received).encode()==marker and json.loads(received).get('status')=='PASS','receiver rejected: '+received[:1000].decode(errors='replace'));(f/'received.zip').write_bytes(d.private(c.TEST,'files/r5-received.zip'));transfers['received.zip']=d.seq;c.put(f/'transfers.json',transfers);d.stage='post-share-readback';d.snap('after');return c.replay(f,m,manifest,api)
     except Exception as ex:
         try:keep_failure(d,ex,traceback.format_exc())
         except Exception as diag:print('secondary diagnostic failed: '+repr(diag),file=sys.stderr)
         raise
+    finally:
+        if getattr(d,'handoff_trace',None) is not None:
+            try:d.handoff_trace.finish()
+            except Exception as diag:print('secondary handoff observer finish: '+repr(diag),file=sys.stderr)
 
 if __name__=='__main__':
     if sys.argv[1:]!=['prepare']:raise SystemExit('expected prepare')

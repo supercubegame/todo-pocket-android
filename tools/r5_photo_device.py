@@ -4,6 +4,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 import r5_photo_contract as c
 import r5_receiver_trace as handoff
+import r5_picker_fault as picker_fault
 from verify_paged_exports import RECEIVER_JAVA, _RECEIVER_WAIT
 from verify_process_control import snapshot_stop26, stop_verified, wait_old_absent
 from verify_schema3 import signal_target_identity
@@ -120,7 +121,16 @@ class Wire:
     def photo(self,mode):
         self.stage='picker-'+mode;self.press('加入图片');base={'class':'android.widget.CheckBox','text':c.OPT};n=self.app(mode+'-initial',**base,checked='false');allow=mode in ('rule','retired','cancel');
         if allow:self.tap(n)
-        self.app(mode+'-choice',**base,checked=str(allow).lower());self.press('从文件选择');end=time.monotonic()+30
+        self.app(mode+'-choice',**base,checked=str(allow).lower());probe=self.api==26 and mode=='slip'
+        if probe:
+            self.picker_fault_window=None
+            try:self.picker_fault_window=picker_fault.arm(self)
+            except Exception as diag:print('secondary picker observer unavailable: '+type(diag).__name__,file=sys.stderr)
+        self.press('从文件选择')  # find the real button afresh AFTER the optional baseline
+        if probe:
+            try:picker_fault.mark_tapped(self)
+            except Exception as diag:print('secondary picker clock unavailable: '+type(diag).__name__,file=sys.stderr)
+        end=time.monotonic()+30
         while time.monotonic()<end:
             root=self.xml()
             if next(root.iter('node')).get('package') in c.DOCS:return root
@@ -188,6 +198,7 @@ def keep_failure(d,exc,trace):
         except Exception as e:errors[name]=str(e);print('secondary diagnostic '+name+': '+repr(e),file=sys.stderr)
     keep('first-failure',lambda:c.put(d.f/'first-failure.json',{'stage':stage,'error':str(exc),'trace':trace,'attempts':1,'copy':ctx}))
     if d.last is not None:keep('last-observed',lambda:d.save('last-observed',d.last))
+    if stage=='picker-slip':keep('picker-stop-window',lambda:picker_fault.finish(d,exc))
     keep('screenshot',lambda:(d.f/'failure.png').write_bytes(d.cmd('exec-out','screencap','-p',timeout=10)))
     if stage=='picker-copy' and ctx and 'tap' in ctx:
         def diagnostic():

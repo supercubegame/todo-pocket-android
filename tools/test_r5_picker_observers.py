@@ -315,7 +315,65 @@ def controls():
             assert pick(x)==[(66,302,142,324)];reject('text-only picker mutation','action issued on a non-file title',contract);killed.append('text-only file picker')
     passed.extend(companion_controls())
     hp,hr=handoff_controls();passed.extend(hp);rejected.extend(hr)
+    fp,fr=files_stop_controls();passed.extend(fp);rejected.extend(fr)
     return {'synthetic_observer_positives':passed,'synthetic_observer_refusals':rejected,'witnessed_code_mutations':killed}
+
+
+def files_stop_controls():
+    """Host doubles only. A useful crash stack is never proof of a successful picker."""
+    import os
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import r5_picker_fault as fault
+    pos=[];neg=[];owner='com.android.documentsui';site='at com.android.documentsui.Files.run(Files.java:32)'
+    prefix=b'1796213933.123  5100  5100 E AndroidRuntime: ';banner=b'--------- beginning of crash\n'
+    def row(s):return prefix+s.encode()+b'\n'
+    def fatal(who=owner):return b''.join(map(row,('FATAL EXCEPTION: main','Process: '+who+', PID: 5100','java.lang.IllegalStateException: PRIVATE_MESSAGE',site)))
+    raw=fatal();foreign=fatal(c.APP);candidate=fault.compare(banner+foreign,banner+foreign+raw,owner)
+    def field(v):return dict(attempts=1,exit=0,timed_out=False,stderr_bytes=0,value=v)
+    pid=field('5100');lo=field('1796213931');hi=field('1796213935');good=fault.attribute(candidate,pid,lo,hi)
+    assert candidate['observation']=='same_package_candidate_only' and 'stack' not in candidate and good['observation']=='known_picker_pid_java_stack_after_tap' and good['causal_link']=='not established' and good['stack']['exception_types']==['java.lang.IllegalStateException'] and good['stack']['frames']==[site[3:]] and 'PRIVATE_MESSAGE' not in json.dumps(good);pos.append('single matching PID, conservative device-clock window and sanitized class/frame')
+    for label,who,start,stop in [('another PID',field('8200'),lo,hi),('missing PID',None,lo,hi),('delayed historical row',pid,field('1796213988'),field('1796213998')),('within ambiguous tap second',pid,field('1796213933'),hi),('future fatal',pid,lo,field('1796213932')),('clock jumps forward',pid,lo,field('1796214000')),('clock moved backwards',pid,hi,lo),('unreadable post-tap time',pid,None,hi),('failed PID probe',dict(pid,exit=1),lo,hi)]:
+        result=fault.attribute(candidate,who,start,stop);assert result['observation']=='same_package_candidate_only' and 'stack' not in result and result['causal_link']=='not established',label;neg.append('never attributes '+label)
+    for label,before,after in [('unchanged prior Files crash',raw,raw),('other app',b'',foreign),('rotated buffer',foreign,raw),('partial header',b'',raw.split(row('java.lang.IllegalStateException: PRIVATE_MESSAGE'))[0]),('wrong PID',b'',raw.replace(b'PID: 5100',b'PID: 5200')),('different thread for header',b'',raw.replace(prefix+b'Process:',prefix.replace(b'5100 E',b'5200 E')+b'Process:')),('two matching fatals',b'',raw+raw),('missing baseline',None,raw),('read error after',b'',None),('unsupported format',b'',b'not a log\n'),('at tail limit',b'',row('noise')*156+raw)]:
+        assert (before,after)!=(banner+foreign,banner+foreign+raw);v=fault.compare(before,after,owner);assert 'candidate' not in v and 'stack' not in v and v['observation']!='same_package_candidate_only',label;neg.append('Files diagnostic refuses '+label)
+    with tempfile.TemporaryDirectory() as td:
+        f=Path(td);m={'identity':{'sha':'a'*40,'tree':'b'*40,'run':'1010','attempt':'1'}};manifest='c'*64;t=c.token(m,manifest,26);scope=dict(identity=m['identity'],manifest=manifest,api=26,nonce=t,package=c.APP,receiver=c.TEST);c.put(f/'scope.json',scope)
+        prior=ET.Element('hierarchy');node(prior,owner,'FrameLayout','[0,0][320,640]');ET.ElementTree(prior).write(f/'retired-picker.xml');box='[12,12][308,400]';r=ET.Element('hierarchy');top=node(r,'android','FrameLayout','[0,0][320,640]');panel=node(top,'android','LinearLayout',box,**{'resource-id':'android:id/parentPanel'});header=node(panel,'android','LinearLayout',box,**{'resource-id':'android:id/topPanel'});title=node(header,'android','TextView','[20,40][300,70]',text='Files has stopped',**{'resource-id':'android:id/alertTitle'});restart=node(panel,'android','Button','[20,300][300,380]',**{'resource-id':'android:id/aerr_restart','clickable':'true'});assert fault.stopped_frame(r)
+        for entity,k,v in [(top,'package',c.APP),(title,'text','Pocket Todo has stopped'),(restart,'resource-id','android:id/button1')]:
+            old=entity.get(k);assert old!=v;entity.set(k,v);assert not fault.stopped_frame(r);entity.set(k,old);neg.append('Files observer rejects foreign dialog '+k)
+        meta=dict(exit=0,attempts=1,budget_seconds=3);calls=[]
+        def read():calls.append(1);assert len(calls)<=2;return meta, banner if len(calls)==1 else banner+raw
+        d=driver.Wire(f,t,26);d.stage='picker-slip';d.seq=149;d.last=r
+        env=dict(GITHUB_ACTIONS='true',GITHUB_REPOSITORY='supercubegame/todo-pocket-android',GITHUB_JOB='device',GITHUB_RUN_ID='1010',GITHUB_RUN_ATTEMPT='1',TEST_API='26',CANDIDATE='a'*40,MANIFEST=manifest)
+        field_calls=[]
+        def readfield(which,pkg=None):
+            field_calls.append((which,pkg,d.seq));assert (which,pkg) in [('pid',owner),('epoch',None)];return [pid,lo,hi][len(field_calls)-1]
+        with patch.dict(os.environ,env),patch.object(fault,'sample',side_effect=read),patch.object(fault,'field',side_effect=readfield):
+            for k,v in [('GITHUB_JOB','host'),('GITHUB_RUN_ATTEMPT','2'),('GITHUB_ACTIONS','false'),('MANIFEST','d'*64)]:
+                with patch.dict(os.environ,{k:v}):assert fault.arm(d) is None and not calls
+                neg.append('Files baseline rejects wrong '+k)
+            d.api=34;assert fault.arm(d) is None and not calls;d.api=26;neg.append('no Android 14 diagnostic read')
+            d.picker_fault_window=fault.arm(d);assert len(calls)==1 and d.picker_fault_window['tap_command'] is None;d.seq=150;fault.mark_tapped(d);assert d.picker_fault_window['tap_command']==150;d.seq=176
+            record(f,150,'picker-slip',['shell','-n','-T','input','tap','75','456'],b'');err=AssertionError('system document picker did not open');c.put(f/'first-failure.json',{'error':str(err),'stage':'picker-slip'});d.save('last-observed',r)
+            fault.finish(d,AssertionError('unrelated'));d.stage='picker-rule';fault.finish(d,err);d.stage='picker-slip';d.last=prior;fault.finish(d,err);d.last=r;assert len(calls)==1 and not (f/'picker-fault.json').exists();neg.append('unrelated failure, stage or valid picker never samples postmortem')
+            fault.finish(d,err);v=c.load(f/'picker-fault.json');assert len(calls)==2 and field_calls==[('pid',owner,149),('epoch',None,150),('epoch',None,176)] and v['run_scope']==scope and v['observation']==good['observation'] and v['last_ui_command']==176 and v['tap_command']==150 and v['primary_sha256']==c.digest((f/'first-failure.json').read_bytes()) and 'PRIVATE_MESSAGE' not in json.dumps(v);pos.append('two bounded reads bracket the single observed tap and bind the primary failure')
+        # A supplementary read error must not replace the first failure or suppress its screenshot.
+        with patch.object(fault,'sample',side_effect=OSError('reader unavailable')),contextlib.redirect_stderr(io.StringIO()):
+            (f/'picker-fault.json').unlink();d.cmd=lambda *a,**kw:b'fixture screenshot';driver.keep_failure(d,err,'original traceback')
+        assert c.load(f/'first-failure.json')['error']==str(err) and (f/'failure.png').read_bytes()==b'fixture screenshot' and 'picker-stop-window' in c.load(f/'diagnostic-errors.json') and not (f/'picker-fault.json').exists();neg.append('side read failure never cancels primary error or screenshot')
+    for label,rc,stdout,stderr,expired in [('clean',0,banner,b'',False),('stderr',0,b'',b'warn',False),('rc7',7,b'',b'',False),('too large',0,b'x'*(fault.BYTE_LIMIT+1),b'',False),('timeout',None,b'',b'',True)]:
+        def proc(argv,**kw):
+            assert argv==fault.ARGV and kw['stdin']==subprocess.DEVNULL and kw['timeout']==3;kw['stdout'].write(stdout);kw['stderr'].write(stderr)
+            if expired:raise subprocess.TimeoutExpired(argv,3)
+            return SimpleNamespace(returncode=rc)
+        with patch.object(fault.subprocess,'run',side_effect=proc) as spy:receipt,data=fault.sample()
+        assert spy.call_count==1 and receipt['exit']==rc and receipt['timed_out']==expired and receipt['attempts']==1 and receipt['stdout_bytes']==len(stdout) and (data==banner if label=='clean' else data is None)
+        (pos if label=='clean' else neg).append('Files one-shot reader: '+label)
+    for label,key,pkg,stdout,rc,wanted in [('unique pid','pid',owner,b'5100\n',0,'5100'),('epoch seconds','epoch',None,b'1796213933\n',0,'1796213933'),('multiple pids','pid',owner,b'5100 5144\n',0,None),('failed clock','epoch',None,b'1796213933\n',1,None),('unsupported clock','epoch',None,b'1796213933.%N\n',0,None)]:
+        with patch.object(fault.subprocess,'run',return_value=SimpleNamespace(stdout=stdout,stderr=b'',returncode=rc)) as spy:v=fault.field(key,pkg)
+        assert spy.call_count==1 and v['value']==wanted and v['attempts']==1 and v['exit']==rc and v['budget_seconds']==2 and v['stdout_sha256']==c.digest(stdout) and spy.call_args.args[0]==fault.ARGV[:3]+('shell','-n','-T')+(('pidof',owner) if key=='pid' else ('date','+%s'));(pos if wanted else neg).append('Files bound field: '+label)
+    return pos,neg
 
 def handoff_controls():
     """Real Java marker bytes and independent host doubles. Never a device receipt."""

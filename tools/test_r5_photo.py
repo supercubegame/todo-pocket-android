@@ -1,5 +1,5 @@
 """Fabricated consumer fixtures. A passing self-test is not Android, an APK, a real tap or receipt."""
-import io, json, shlex, shutil, sqlite3, sys, tempfile, zipfile
+import io, json, re, shlex, shutil, sqlite3, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 import r5_photo_contract as c
@@ -23,6 +23,58 @@ def acquire(f,name,n,argv):
     p=f/'commands'/f'{n:04d}';out=(f/name).read_bytes();p.parent.mkdir(exist_ok=True);p.with_suffix('.out').write_bytes(out);p.with_suffix('.err').write_bytes(b'');c.put(p.with_suffix('.json'),{'argv':['adb','-s','emulator-5554']+argv,'attempts':1,'exit':0,'stdout':c.digest(out),'stderr':c.digest(b'')})
 def sync(f,name):
     i=c.load(f/'transfers.json')[name];p=f/'commands'/f'{i:04d}';a=c.load(p.with_suffix('.json'))['argv'][3:];acquire(f,name,i,a)
+def mock_source_samples(f,t):
+    # A fake transport for the real collector, not a simulated Android pass. Independently allow only
+    # the two fixture byte streams from the sender's content-addressed store; never echo an expected hash.
+    media={}
+    for kind in ('slip','rule'):
+        raw=c.png(c.rgba(t,kind));media['files/media/'+c.digest(raw)]=raw
+    class SourceWire:
+        def __init__(self,first): self.seq=first
+        def cmd(self,*args,timeout):
+            assert len(args)==2 and args[0]=='exec-out';remote=shlex.split(args[1]);assert remote[:4]==['run-as',c.APP,'sh','-c'] and len(remote)==5
+            # Execute the collector's real inner shell on files in a throwaway directory, not on Android.
+            with tempfile.TemporaryDirectory() as td:
+                for name,data in media.items():
+                    dst=Path(td)/name;dst.parent.mkdir(parents=True,exist_ok=True);dst.write_bytes(data)
+                v=subprocess.run(['sh','-c',remote[4]],cwd=td,stdin=subprocess.DEVNULL,capture_output=True,timeout=timeout)
+                assert v.returncode==0 and not v.stderr and v.stdout in media.values();data=v.stdout
+                paths=re.findall(r'files/media/[a-f0-9]{64}',remote[4]);assert len(paths)==1 and media[paths[0]]==data
+                chosen=Path(td)/paths[0];chosen.write_bytes(data+b'X')
+                longer=subprocess.run(['sh','-c',remote[4]],cwd=td,capture_output=True,timeout=timeout)
+                assert longer.returncode==65 and longer.stdout==b''  # refuse before relaying any bytes
+                chosen.unlink();missing=subprocess.run(['sh','-c',remote[4]],cwd=td,capture_output=True,timeout=timeout)
+                assert missing.returncode==66 and missing.stdout==b''
+            self.seq+=1
+            name=f/'commands'/f'{self.seq:04d}.json';assert not name.exists(),'fake wire collided with an existing event'
+            checks.record(f,self.seq,self.stage,list(args),data);v=c.load(name);v['budget']=timeout;c.put(name,v)
+            return data
+    for point,start in [('media-before-repeat',c.load(f/'copy-trace.json')['query']),('media-after-receipt',c.load(f/'transfers.json')['received.zip'])]:
+        w=SourceWire(start);checks.driver.capture_source_bytes(w,t,point);assert w.seq==start+2
+
+def source_mutations(f,opposite,t):
+    q=c.load(f/'copy-trace.json')['query'];r=c.load(f/'transfers.json')['received.zip']
+    def pref(n):return f/'commands'/f'{n:04d}'
+    def bytes_at(n,raw):
+        p=pref(n);assert raw!=p.with_suffix('.out').read_bytes();p.with_suffix('.out').write_bytes(raw)
+        v=c.load(p.with_suffix('.json'));v['stdout']=c.digest(raw);c.put(p.with_suffix('.json'),v)
+    def field(n,key,value):
+        p=pref(n).with_suffix('.json');v=c.load(p);assert v[key]!=value;v[key]=value;c.put(p,v)
+    def substitute(n,old,new):
+        argv=c.load(pref(n).with_suffix('.json'))['argv'];assert argv[-1].count(old)==1;argv[-1]=argv[-1].replace(old,new);field(n,'argv',argv)
+    other=c.load(opposite/'scope.json')['nonce'];assert other!=t
+    return [
+        ('missing original before repeat',lambda:pref(q+1).with_suffix('.json').unlink(),'missing sender original sample'),
+        ('absent original after share',lambda:pref(r+2).with_suffix('.json').unlink(),'missing sender original sample'),
+        ('old before sample presented as after',lambda:field(r+1,'stage','media-before-repeat'),'missing sender original sample'),
+        ('public picker file substituted',lambda:substitute(q+2,'files/media/','/sdcard/Download/'),'wrong original file source'),
+        ('test receiver substituted for app store',lambda:substitute(r+1,'run-as '+c.APP+' ','run-as '+c.TEST+' '),'wrong original file source'),
+        ('second read of original substituted',lambda:field(r+1,'attempts',2),'failed original file acquisition'),
+        ('same metadata but private slip changed',lambda:bytes_at(r+1,c.png(c.rgba(t,'rule'))),'stored original bytes differ'),
+        ('rule source from other lane',lambda:bytes_at(r+2,c.png(c.rgba(other,'rule'))),'stored original bytes differ'),
+        ('stored original truncated',lambda:bytes_at(q+1,pref(q+1).with_suffix('.out').read_bytes()[:-1]),'stored original bytes differ'),
+        ('appended byte despite unchanged source prefix',lambda:bytes_at(r+2,pref(r+2).with_suffix('.out').read_bytes()+b'x'),'stored original bytes differ')]
+
 def fixture(f,m,manifest,api):
     f.mkdir();x=m['identity'];t=c.token(m,manifest,api);ids=('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222');target=ids[1];bc=checks.IDS;owner=sorted(c.DOCS)[0];chooser=sorted(c.SYSTEM)[0];a,b=10121,10122
     c.put(f/'scope.json',{'identity':x,'manifest':manifest,'api':api,'nonce':t,'package':c.APP,'receiver':c.TEST});(f/'sender.uid').write_text(str(a)+'\n');(f/'receiver.uid').write_text(str(b)+'\n');
@@ -50,6 +102,7 @@ def fixture(f,m,manifest,api):
     queries={'sender.uid':['shell','-n','-T','run-as',c.APP,'id','-u'],'receiver.uid':['shell','-n','-T','run-as',c.TEST,'id','-u'],'sender.zip':['exec-out','run-as',c.APP,'cat','cache/approved-exports/export-example/PocketTodo-notes.zip'],'receipt.complete':['shell','-n','-T','run-as '+c.TEST+' sh -c '+shlex.quote(_RECEIVER_WAIT)],'receipt.json':['exec-out','run-as',c.TEST,'cat','files/receipt.json'],'received.zip':['exec-out','run-as',c.TEST,'cat','files/r5-received.zip']};idx=dict(zip(queries,(1,2,60,61,62,63),strict=True));c.put(f/'transfers.json',idx)
     for name,query in queries.items():acquire(f,name,idx[name],query)
     checks.extend_fixture(f,t,api,bc,ids)
+    mock_source_samples(f,t)
 
 def negatives(f,opposite,m,manifest,api,check):
     import contextlib
@@ -101,6 +154,7 @@ def negatives(f,opposite,m,manifest,api,check):
         ('truncated stopped DB transfer',lambda:(f/'commands/0031.out').write_bytes(b'not the stopped DB'),'wrong stopped snapshot source'),
         ('journal listed but not captured',lambda:(f/'imports/directory.txt').write_text(c.DB+'\n'+c.DB+'-journal\n'),'missing or unexpected DB companion'),
     ])
+    cases.extend(source_mutations(f,opposite,t))
     lane=(f.parent/'lane.json').read_bytes()
     try:
         for name,fn,wanted in cases:

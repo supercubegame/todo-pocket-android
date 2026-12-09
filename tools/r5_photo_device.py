@@ -197,6 +197,15 @@ def keep_failure(d,exc,trace):
         keep('stopped-copy-comparison',diagnostic)
     if errors:keep('diagnostic-errors',lambda:c.put(d.f/'diagnostic-errors.json',errors))
 
+def capture_source_bytes(d,t,stage):
+    # Only called inside the isolated, attested preview-emulator scenario. No user media is enumerated.
+    c.need(stage in c.SOURCE_POINTS,'invalid original-file observation point');d.stage=stage
+    for kind in ('slip','rule'):
+        expected,path=c.source_reference(t,kind)
+        # Only the two known fixture paths are allowed; retain original stdout, stderr and exit.
+        raw=d.cmd(*c.original_read_args(expected,path),timeout=c.SOURCE_READ_BUDGET)
+        c.need(raw==expected,'stored original bytes differ: '+stage+'/'+kind)
+
 def observe_then_wait(d,checked_tile,expect,uid):
     d.tap(checked_tile)
     d.stage='independent-receiver'
@@ -228,6 +237,7 @@ def device(f,m,manifest,api):
                 ctx={'target':target,'sibling':sibling,'prior':list(seen),'nonce':t,'before_ui':d.seq,'rule_probe':rule_probe};d.copy_context=ctx
                 raw=d.cmd(*c.COPY_ARG,data=c.COPY_SQL,timeout=15);(f/'copy-before.rows').write_bytes(raw);ctx['query']=d.seq;c.put(f/'copy-trace.json',ctx)
                 pre=c.before_copy(f,t,target,list(seen))
+                capture_source_bytes(d,t,'media-before-repeat')
             d.photo(mode);clicked=d.choose(mode,kind)
             if mode=='copy':ctx['tap']=clicked;c.put(f/'copy-trace.json',ctx)
             key=d.image_result(target,seen,mode);seen[key]='非私有图片' if mode=='rule' else '私有图片'
@@ -248,7 +258,8 @@ def device(f,m,manifest,api):
         # Only the exact unique system-owned test tile is actionable. No direct Intent and no alternate recipient.
         d.stage='system-chooser';d.wait(c.SYSTEM,{'text':c.LABEL},'chooser-first');root=d.last;c.tile(root)
         found=d.sh('run-as',c.APP,'find','cache/approved-exports','-type','f','-name','PocketTodo-notes.zip').splitlines();c.need(len(found)==1 and re.fullmatch(r'cache/approved-exports/export-[A-Za-z0-9_-]{1,80}/PocketTodo-notes\.zip',found[0]),'one staged synthetic file');raw=d.private(c.APP,found[0]);transfers['sender.zip']=d.seq;(f/'sender.zip').write_bytes(raw);check=c.archive(raw,t);expect={'source':x['sha'],'run':x['run'],'run_attempt':x['attempt'],'api':api,'nonce':t,'sender':c.APP,'sender_uid':int(a),'receiver_uid':int(b),'mime':'application/zip','files':[{'name':'PocketTodo-notes.zip','bytes':len(raw),'sha256':c.digest(raw)}],'r5_photo':{'tree':x['tree'],'manifest':manifest,'doc_sha256':c.digest(c.doc(t)),'rgba_sha256':c.digest(c.rgba(t,'rule'))}};v=json.dumps(expect,sort_keys=True).encode();d.cmd('shell','-T','run-as '+c.TEST+' sh -c '+shlex.quote('umask 077; set -C; cat >files/expected.json'),data=v);c.need(d.private(c.TEST,'files/expected.json')==v,'receiver-private expectation readback');root2=d.xml();n2=c.tile_pair(root,root2);d.save('chooser-click',root2)
-        marker=observe_then_wait(d,n2,v,int(b));transfers['receipt.complete']=d.seq;(f/'receipt.complete').write_bytes(marker);received=d.private(c.TEST,'files/receipt.json');transfers['receipt.json']=d.seq;(f/'receipt.json').write_bytes(received);c.need(c.digest(received).encode()==marker and json.loads(received).get('status')=='PASS','receiver rejected: '+received[:1000].decode(errors='replace'));(f/'received.zip').write_bytes(d.private(c.TEST,'files/r5-received.zip'));transfers['received.zip']=d.seq;c.put(f/'transfers.json',transfers);d.stage='post-share-readback';d.snap('after');return c.replay(f,m,manifest,api)
+        marker=observe_then_wait(d,n2,v,int(b));transfers['receipt.complete']=d.seq;(f/'receipt.complete').write_bytes(marker);received=d.private(c.TEST,'files/receipt.json');transfers['receipt.json']=d.seq;(f/'receipt.json').write_bytes(received);c.need(c.digest(received).encode()==marker and json.loads(received).get('status')=='PASS','receiver rejected: '+received[:1000].decode(errors='replace'));(f/'received.zip').write_bytes(d.private(c.TEST,'files/r5-received.zip'));transfers['received.zip']=d.seq;c.put(f/'transfers.json',transfers)
+        capture_source_bytes(d,t,'media-after-receipt');d.stage='post-share-readback';d.snap('after');return c.replay(f,m,manifest,api)
     except Exception as ex:
         try:keep_failure(d,ex,traceback.format_exc())
         except Exception as diag:print('secondary diagnostic failed: '+repr(diag),file=sys.stderr)

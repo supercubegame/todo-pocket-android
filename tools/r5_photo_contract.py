@@ -1,5 +1,5 @@
 """Independent replay for one synthetic ordinary UI selection. No Android SDK, Pillow or sender callbacks."""
-import hashlib, io, json, re, shutil, sqlite3, struct, tempfile, zipfile, zlib
+import hashlib, io, json, re, shlex, shutil, sqlite3, struct, tempfile, zipfile, zlib
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -255,6 +255,46 @@ def verify_transfers(f):
         need(q.get('exit')==0 and not q.get('timeout') and q['attempts']==1 and q['stdout']==digest(out) and q['stderr']==digest(err) and not err and (out.strip()==(f/name).read_bytes().strip() if name.endswith('.uid') else out==(f/name).read_bytes()),'raw acquisition '+name)
     need(reads['sender.zip']<reads['receipt.complete']<reads['receipt.json']<reads['received.zip'],'receiver read sequence')
 
+SOURCE_POINTS=('media-before-repeat','media-after-receipt')
+SOURCE_READ_BUDGET=15
+
+def source_reference(t,kind):
+    # No directory listing, user-supplied filename, arbitrary package or real-device input.
+    need(bool(re.fullmatch('[a-f0-9]{32}',t)) and kind in ('slip','rule'),'invalid synthetic media key')
+    expected=png(rgba(t,kind))
+    return expected,'files/media/'+digest(expected)
+
+def original_read_args(expected,path):
+    need(type(expected) is bytes and 0<len(expected)<65536 and path=='files/media/'+digest(expected),'invalid original file path')
+    # Both versions already use wc -c and cat for the receiver. Android 8 head lacks -c.
+    # Preview-private content-addressed media is immutable. Check regular file and exact length before streaming.
+    body=('set -eu; p='+path+'; [ -f "$p" ] && [ ! -L "$p" ] || exit 66; '
+          'n=$(wc -c < "$p"); [ "$n" -eq '+str(len(expected))+' ] || exit 65; exec cat "$p"')
+    return ['exec-out','run-as '+APP+' sh -c '+shlex.quote(body)]
+
+def verify_source_bytes(f,t):
+    """Four raw reads anchored to existing, independently checked UI/receipt command numbers."""
+    ctx=load(f/'copy-trace.json'); reads=load(f/'transfers.json'); result={}
+    anchors=(ctx['query'],reads['received.zip'])
+    need(0<anchors[0] and anchors[0]+2<ctx['tap']-2<ctx['tap']<anchors[1],'source sample order')
+    for stage,anchor in zip(SOURCE_POINTS,anchors,strict=True):
+        result[stage]={}
+        for offset,kind in enumerate(('slip','rule'),1):
+            expected,path=source_reference(t,kind); seq=anchor+offset
+            p=f/'commands'/f'{seq:04d}'
+            need(p.with_suffix('.json').is_file(),'missing sender original sample: '+stage+'/'+kind)
+            meta=load(p.with_suffix('.json'))
+            want=['adb','-s','emulator-5554',*original_read_args(expected,path)]
+            need(meta.get('stage')==stage,'missing sender original sample: '+stage+'/'+kind)
+            need(meta.get('argv')==want,'wrong original file source: '+stage+'/'+kind)
+            raw=p.with_suffix('.out').read_bytes(); err=p.with_suffix('.err').read_bytes()
+            need(meta.get('budget')==SOURCE_READ_BUDGET and meta.get('exit')==0 and meta.get('attempts')==1
+                 and not meta.get('timeout') and 'stdin_sha256' in meta and meta['stdin_sha256'] is None
+                 and not err and meta.get('stderr')==digest(err) and meta.get('stdout')==digest(raw),'failed original file acquisition: '+stage+'/'+kind)
+            need(raw==expected,'stored original bytes differ: '+stage+'/'+kind)
+            result[stage][kind]={'command':seq,'bytes':len(raw),'sha256':digest(raw)}
+    return result
+
 def replay(f,m,manifest,api):
     need(not any((f/p).exists() for p in ('first-failure.json','failed-copy','diagnostic-errors.json')),'failed attempt cannot promote')
     x=m['identity'];t=token(m,manifest,api);z=load(f/'scope.json');verify_transfers(f);need(z=={'identity':x,'manifest':manifest,'api':api,'nonce':t,'package':APP,'receiver':TEST},'photo source/run/attempt/API mismatch');a=int((f/'sender.uid').read_text());b=int((f/'receiver.uid').read_text());need(a>=10000 and b>=10000 and a!=b,'distinct actual UIDs');
@@ -278,4 +318,4 @@ def replay(f,m,manifest,api):
         ui=readxml(f,'blocks-'+which);one(ui,{APP},text=CHOICE);items=hits(ui,{APP},**{'class':'android.widget.CheckedTextView'});need([(q.get('text'),q.get('checked')) for q in items]==[('1. 图片：'+cap(t)[1],checked)],'only selected public block is offered');
     for tag,chk in [('preview-unchecked','false'),('preview-blocked','false'),('preview-checked','true')]:one(readxml(f,tag),{APP},**{'class':'android.widget.CheckBox','text':CONSENT,'checked':chk})
     tile_pair(readxml(f,'chooser-first'),readxml(f,'chooser-click'));
-    wire=(f/'received.zip').read_bytes();parsed=archive(wire,t);need((f/'sender.zip').read_bytes()==wire,'received different bytes');raw=(f/'receipt.json').read_bytes();need((f/'receipt.complete').read_bytes()==digest(raw).encode(),'receiver completion checksum');r=json.loads(raw);expected={'status':'PASS','scope':FORMAT,'api':api,'nonce':t,'source':x['sha'],'run':x['run'],'run_attempt':x['attempt'],'sender_uid':a,'receiver_uid':b,'receiver_package':TEST,'authority':APP+'.exports','action':'android.intent.action.SEND','mime':'application/zip','r5_manifest':manifest,'r5_tree':x['tree'],'doc_sha256':parsed['doc_sha256'],'rgba_sha256':parsed['rgba_sha256'],'observed':[{'name':'PocketTodo-notes.zip','bytes':len(wire),'sha256':digest(wire)}]};need(r.get('readonly_exact') is True and all(r.get(k)==v for k,v in expected.items()),'wrong incoming receipt/identity/grant');return {'pixels':W*H,'members':MEMBERS,'receive_sha256':digest(wire),'receiver_uid':b,'api':api,'nonce':t}
+    wire=(f/'received.zip').read_bytes();parsed=archive(wire,t);need((f/'sender.zip').read_bytes()==wire,'received different bytes');raw=(f/'receipt.json').read_bytes();need((f/'receipt.complete').read_bytes()==digest(raw).encode(),'receiver completion checksum');r=json.loads(raw);expected={'status':'PASS','scope':FORMAT,'api':api,'nonce':t,'source':x['sha'],'run':x['run'],'run_attempt':x['attempt'],'sender_uid':a,'receiver_uid':b,'receiver_package':TEST,'authority':APP+'.exports','action':'android.intent.action.SEND','mime':'application/zip','r5_manifest':manifest,'r5_tree':x['tree'],'doc_sha256':parsed['doc_sha256'],'rgba_sha256':parsed['rgba_sha256'],'observed':[{'name':'PocketTodo-notes.zip','bytes':len(wire),'sha256':digest(wire)}]};need(r.get('readonly_exact') is True and all(r.get(k)==v for k,v in expected.items()),'wrong incoming receipt/identity/grant');originals=verify_source_bytes(f,t);return {'sender_originals':originals,'pixels':W*H,'members':MEMBERS,'receive_sha256':digest(wire),'receiver_uid':b,'api':api,'nonce':t}

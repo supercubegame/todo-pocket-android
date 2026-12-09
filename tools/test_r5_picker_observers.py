@@ -193,7 +193,12 @@ def chooser_controls(passed,rejected,killed):
         return root,top,grid,band,sibling,row,icon,primary,label
     def tap(select,first,second,log):
         w=driver.Wire(None,'0'*32,34);w.sh=lambda *args:log.append(args);w.tap(select(first,second))
-    good=frame()[0];args=[('input','tap','288','621')];out=[];tap(c.tile_pair,good,copy.deepcopy(good),out);assert out==args;passed.append('exact two-line Android resolver item in two frames')
+    good=frame()[0];args=[('input','tap','288','561')];out=[];tap(c.tile_pair,good,copy.deepcopy(good),out);assert out==args;passed.append('exact two-line Android resolver item in two frames')
+    shifted=frame()
+    for el in shifted[0].iter('node'):
+        l,t,r,b=c.bounds(el);el.set('bounds',f'[{l+17},{t+31}][{r+17},{b+31}]')
+    out=[];tap(c.tile_pair,shifted[0],copy.deepcopy(shifted[0]),out)
+    assert out==[('input','tap','305','592')];passed.append('receiver icon center follows shifted verified item')
     def negative(name,change,reason):
         f=frame();change(f);assert ET.tostring(good)!=ET.tostring(f[0]),name;issued=[]
         try:tap(c.tile_pair,good,f[0],issued)
@@ -218,14 +223,22 @@ def chooser_controls(passed,rejected,killed):
     negative('foreign description in package cell',lambda f:f[7].set('content-desc','other action'),'unsafe receiver components')
     negative('adjacent tile covers the label center',lambda f:f[4][0].set('bounds','[192,523][310,640]'),'overlapping receiver target')
     negative('disabled overlay covers tap',lambda f:mk(f[1],'FrameLayout','[258,603][319,635]',enabled='false'),'overlapping receiver target')
+    negative('overlay covers icon but leaves label clear',lambda f:mk(f[1],'FrameLayout','[278,550][301,573]',enabled='false'),'overlapping receiver target')
+    negative('grid ancestor clips icon but leaves label visible',lambda f:f[1].set('bounds','[0,550][320,640]'),'clipped receiver tap area')
+    negative('icon moved between otherwise identical frames',lambda f:f[6].set('bounds','[264,533][316,589]'),'unstable chooser target')
     negative('receiver item moved while label did not',lambda f:f[5].set('bounds','[258,523][320,640]'),'unstable chooser target')
     negative('test component moved to a different foreground',lambda f:f[1].set('package',c.APP),'not a system chooser')
     # A permissive screen-wide matcher passes the positive but joins two different cells.
-    def unsafe(first,second):c.one(second,{owner},text=c.TEST);return c.one(second,{owner},text=c.LABEL)
+    def unsafe(first,second):
+        c.one(second,{owner},text=c.TEST);label=c.one(second,{owner},text=c.LABEL)
+        parents={ch:par for par in second.iter('node') for ch in par}
+        return c.one(parents[label],{owner},**{'resource-id':'android:id/icon'})
     bad=frame();bad[4][2].set('text',c.TEST);bad[7].set('text','other.app');assert ET.tostring(bad[0])!=ET.tostring(good)
     for test in (good,bad[0]):
         out=[];tap(unsafe,good,test,out);assert out==args
     killed.append('screen-wide package/label pairing accepts neighbouring receiver')
+    out=[];tap(lambda first,last:c.one(last,{owner},text=c.LABEL),good,copy.deepcopy(good),out)
+    assert out==[('input','tap','288','621')] and out!=args;killed.append('bottom caption does not equal verified icon center')
     moved=frame();moved[5].set('bounds','[258,523][320,640]');assert c.bounds(c.tile(good))==c.bounds(c.tile(moved[0])) and ET.tostring(good)!=ET.tostring(moved[0]);out=[];tap(lambda first,last:c.tile(last),good,moved[0],out);assert out==args
     killed.append('label-only bounds miss a changed chooser item')
 

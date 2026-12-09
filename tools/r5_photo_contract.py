@@ -134,11 +134,14 @@ def _receiver_tile(root):
     while path[-1] in par:path.append(par[path[-1]])
     need(all(n.get('package')==owner and visible(n) and contains(n,label) for n in path),'unowned or clipped receiver path')
     need([n for n in top.iter('node') if n.get('visible-to-user')!='false' and LABEL in (n.get('text'),n.get('content-desc'))]==[label],'ambiguous receiver label')
-    l,t,u,b=bounds(label);x,y=(l+u)//2,(t+b)//2
-    for child,parent in zip(path,path[1:]):
-        for other in parent:
-            if other is child or other.get('visible-to-user')=='false':continue
-            a,v,e,f=bounds(other);need(not (a<=x<e and v<=y<f),'overlapping receiver target')
+    def unobstructed(target,chain):
+        l,t,u,b=bounds(target);x,y=(l+u)//2,(t+b)//2
+        need(all(contains(n,target) for n in chain),'clipped receiver tap area')
+        for child,parent in zip(chain,chain[1:]):
+            for other in parent:
+                if other is child or other.get('visible-to-user')=='false':continue
+                a,v,e,f=bounds(other);need(not (a<=x<e and v<=y<f),'overlapping receiver target')
+    target=label;unobstructed(label,path)
     if owner=='com.android.intentresolver':
         # Android 14 shows both the package and label. Only this exact two-line item is actionable.
         need(len(path)>=4,'incomplete two-line receiver');row,band,grid=path[1:4]
@@ -147,19 +150,21 @@ def _receiver_tile(root):
         shape=[('android:id/icon','android.widget.ImageView',''),('android:id/text1','android.widget.TextView',TEST),('android:id/text2','android.widget.TextView',LABEL)]
         cells=list(row);need(len(cells)==3 and cells[2] is label and [(n.get('resource-id'),n.get('class'),n.get('text','')) for n in cells]==shape,'two-line receiver identity mismatch')
         need(all(not len(n) and n.get('package')==owner and visible(n) and contains(row,n) and n.get('clickable')=='false' and n.get('scrollable')!='true' and not n.get('content-desc') for n in cells) and bounds(cells[0])[3]<=bounds(cells[1])[1] and bounds(cells[1])[3]<=bounds(label)[1],'unsafe receiver components')
+        # The two text lines identify this exact item. Tap its verified icon, not its bottom caption.
+        target=cells[0];unobstructed(target,[target,*path[1:]])
     else:
         row=label
         while row.get('clickable')!='true':
             need(row in par and row.get('package')==owner and row.get('scrollable')!='true','no receiver-only action');row=par[row]
         sub=list(row.iter('node'));need(row is not top and len(sub)<=64 and all(v.get('package')==owner and v.get('scrollable')!='true' and not any(k in v.get('class','') for k in ('ListView','GridView','RecyclerView')) and (v is row or v.get('clickable')!='true') and all(v.get(k,'') in ('',LABEL) for k in ('text','content-desc')) for v in sub),'shared receiver tile')
     stamp=tuple((n.get('package'),n.get('class'),n.get('resource-id',''),n.get('text',''),n.get('content-desc',''),n.get('clickable',''),bounds(n)) for n in row.iter('node'))
-    return label,stamp
+    return target,stamp
 
 def tile(root):return _receiver_tile(root)[0]
 
 def tile_pair(first,second):
-    _,before=_receiver_tile(first);label,after=_receiver_tile(second)
-    need(before==after,'unstable chooser target');return label
+    _,before=_receiver_tile(first);target,after=_receiver_tile(second)
+    need(before==after,'unstable chooser target');return target
 
 DB_FILES=(DB,DB+'-wal',DB+'-shm',DB+'-journal')
 # Read this fixed disposable database before re-picking, in ONE transaction, without killing the

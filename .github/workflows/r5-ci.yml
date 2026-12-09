@@ -33,6 +33,7 @@ jobs:
           mkdir -p r5-evidence
           python3 tools/r5_ci.py host >r5-evidence/host.out 2>r5-evidence/host.err || { rc=$?; cat r5-evidence/host.err; exit "$rc"; }
           cat r5-evidence/host.out
+          python3 tools/test_r5_import_control.py >r5-evidence/import-control-host.json 2>r5-evidence/import-control-host.err || { rc=$?; cat r5-evidence/import-control-host.err; exit "$rc"; }
           python3 tools/test_r5_receipts.py >r5-evidence/report-selftest.json 2>r5-evidence/report-selftest.err || { rc=$?; cat r5-evidence/report-selftest.err; exit "$rc"; }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -122,9 +123,88 @@ jobs:
           path: r5-evidence/
           if-no-files-found: error
           retention-days: 14
+  import-control:
+    # A single PR transition only. No extra build and no intervention while Files is open.
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 8 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/v13-r5-gate' && github.event.before == 'f150f40a4cc2bda8f170932c67ed4986efaa4801' && github.run_attempt == '1' }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [normal, after_app_exit]
+    env:
+      MANIFEST: ${{ needs.build.outputs.manifest }}
+      TEST_API: '26'
+      R5_CONTROL_ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: *source
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r5-pair/
+      - name: Enable isolated emulator
+        run: |
+          set -euo pipefail
+          mkdir r5-evidence
+          echo "R5_CONTROL_ARM=$R5_CONTROL_ARM" >r5-evidence/start.txt
+          sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a
+        env:
+          R5_RUNNER_CLASS: ${{ runner.environment }}
+        with:
+          api-level: 26
+          target: google_apis
+          arch: x86_64
+          emulator-port: 5554
+          emulator-boot-timeout: 300
+          disable-animations: false
+          script: python3 tools/r5_import_control.py device "$R5_CONTROL_ARM"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: import-control-${{ matrix.arm }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r5-evidence/
+          if-no-files-found: error
+          retention-days: 14
+  import-comparison:
+    if: ${{ always() && github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 8 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/v13-r5-gate' && github.event.before == 'f150f40a4cc2bda8f170932c67ed4986efaa4801' && github.run_attempt == '1' }}
+    needs: [build, import-control]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      MANIFEST: ${{ needs.build.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: *source
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r5-pair/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: always()
+        with:
+          name: import-control-normal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: control-results/normal/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: always()
+        with:
+          name: import-control-after_app_exit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: control-results/after_app_exit/
+      - name: Compare raw observations and installed bytes, including incomplete lanes
+        if: always()
+        run: python3 tools/r5_import_control.py compare
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: private-import-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r5-evidence/control-comparison.json
+          if-no-files-found: error
+          retention-days: 14
   report:
     if: always()
-    needs: [host, build, device]
+    needs: [host, build, device, import-comparison]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -132,6 +212,8 @@ jobs:
     steps:
       - name: A skipped, failed or cancelled prerequisite is not a pass
         env:
+          NEED_CONTROL: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 8 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/v13-r5-gate' && github.event.before == 'f150f40a4cc2bda8f170932c67ed4986efaa4801' && github.run_attempt == '1' }}
+          CONTROL: ${{ needs.import-comparison.result }}
           HOST: ${{ needs.host.result }}
           BUILD: ${{ needs.build.result }}
           DEVICE: ${{ needs.device.result }}
@@ -139,6 +221,7 @@ jobs:
           set -euo pipefail
           echo "host=$HOST build=$BUILD device=$DEVICE. Missing evidence blocks promotion." >> "$GITHUB_STEP_SUMMARY"
           test "$HOST:$BUILD:$DEVICE" = success:success:success
+          if [[ "$NEED_CONTROL" == true ]]; then test "$CONTROL" = success; fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: *source
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093

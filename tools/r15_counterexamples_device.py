@@ -37,27 +37,9 @@ def _raw(root: Path, rel: str):
 
 
 def _cells(case: str, root: Path):
-    if case == "same_title_foreign_note":
-        specs = [
-            ("precondition", ["daily-draft/pocket-v12.db"], ["draft-a-before.bin"]),
-            ("mutating_edit", ["daily-ledger/pocket-v12.db"], ["draft-a-after-b.bin"]),
-            ("recovery_ui", [], ["a-recover-confirm.xml", "a-recovered-input.xml"]),
-            ("final_after", ["after/pocket-v12.db", "saved/pocket-v12.db"], ["saved-after-reopen.xml", "draft-a-after-commit.bin"]),
-        ]
-    elif case == "changed_body_stale_draft":
-        specs = [
-            ("precondition", ["daily-draft/pocket-v12.db"], ["raw/draft-before.bin"]),
-            ("mutating_edit", ["daily-ledger/pocket-v12.db"], ["raw/draft-after-formal.bin"]),
-            ("recovery_ui", [], ["raw/recovery-canonical.xml", "raw/recover-confirm-dialog.xml", "raw/recovery-refusal.xml"]),
-            ("final_after", ["saved/pocket-v12.db"], ["raw/draft-final.bin"]),
-        ]
-    else: raise ValueError(case)
-    out=[]
-    for name,dbs,files in specs:
-        row={"name":name,"raw":[]}
-        for rel in dbs+files: row["raw"].append(_raw(root, rel))
-        out.append(row)
-    return out
+    from r15_evidence_contract import CASE_ARTIFACTS, CELLS
+    spec = CASE_ARTIFACTS[case]
+    return [{"name": name, "raw": [_raw(root, path) for path in spec[name]]} for name in CELLS]
 
 
 def run(root: Path, m: dict, manifest: str, api: int):

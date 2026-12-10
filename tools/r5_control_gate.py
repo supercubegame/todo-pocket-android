@@ -13,7 +13,7 @@ PARENT = '590f6557237322237e57aa8491f75efdc1c32eba'
 PAIR_PARENT = 'bd9e0c7b13587157a43789218fe807bb0702dd29'
 # R14 is the only approved parent for the next candidate. Pin the full SHA.
 R14_HEAD = '1983c1796a2facc5142ee0194fb63c01d2e425f4'
-R15_HEAD = '2374be193ab597c9ad50c02314a2ac260711eb24'
+R15_HEAD = 'e3a4d8496014a9e536d1b1848abcce2690d1eb9f'
 REQUIRED, OUTSIDE, PAIR, NEXT = 'required', 'outside', 'daily-pair', 'r15-counterexamples'
 
 

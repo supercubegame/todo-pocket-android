@@ -117,8 +117,11 @@ def run(root: Path, m: dict, manifest: str, api: int):
         observe(d, rec, "b-canonical", **{"content-desc": "文字内容", "class": EDIT, "text": contract.b_body})
         _, _ = observe_disabled(d, rec, "b-no-recovery", "note-draft-recover")
         observe(d, rec, "b-refusal", **{"content-desc": "note-draft-status", "text": "暂无已保存草稿；正文不能为空。"})
-        rec.sh("draft-b-absence", "run-as", APP, "test", "!", "-e", b_path)
-        (root / "draft-b-absence.json").write_text(json.dumps({"path": b_path, "stdout": ""}, indent=2) + "\n")
+        parent, leaf = b_path.rsplit('/', 1)
+        listing = rec.cmd("draft-b-absence", "shell", "-n", "-T", "run-as", APP, "ls", "-1", parent)
+        if (root / "commands" / f"{d.seq:04d}.err").read_bytes() or leaf.encode() in listing.splitlines() or a_path.rsplit('/',1)[1].encode() not in listing.splitlines():
+            raise AssertionError("B absence unproven or A positive control missing")
+        (root / "draft-b-absence.json").write_text(json.dumps({"path": b_path, "listing_sha256": c.digest(listing)}) + "\n")
         cancel = d.app(text="取消", **{"class": BUTTON}); d.tap(cancel); rec.pin("b-cancel.tap")
         after_b = d.snap("daily-ledger")
         rec.cmd("draft-a-after-b", "exec-out", "run-as", APP, "cat", a_path)

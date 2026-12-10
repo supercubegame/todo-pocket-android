@@ -10,9 +10,33 @@ from r15_same_title_fixture import ChangedBodyContract, validate_input_fixture, 
 STAGES = ("daily-draft", "daily-ledger", "saved", "after")
 
 def _raw(root, rel):
+    """Read a path or a strict path/length/SHA descriptor from the archive.
+
+    Older R17 records use a plain path for most artifacts but a descriptor for
+    the duplicate ``after`` database.  Treating that descriptor as a path was
+    the original #17 replay crash and, worse, skipped its promised byte/hash
+    check.  Keep the archive immutable and verify the descriptor here.
+    """
+    descriptor = rel if isinstance(rel, dict) else None
+    if descriptor is not None:
+        if set(descriptor) != {"path", "bytes", "sha256"}:
+            raise AssertionError("raw descriptor has extra/missing fields")
+        rel = descriptor["path"]
+        if type(descriptor["bytes"]) is not int or not isinstance(descriptor["sha256"], str):
+            raise AssertionError("raw descriptor shape invalid: " + repr(rel))
+        if len(descriptor["sha256"]) != 64 or any(ch not in "0123456789abcdef" for ch in descriptor["sha256"]):
+            raise AssertionError("raw descriptor hash invalid: " + repr(rel))
+    if not isinstance(rel, str) or not rel or rel.startswith("/") or ".." in Path(rel).parts:
+        raise AssertionError("raw evidence path escapes case root: " + repr(rel))
     p = root / rel
     if not p.is_file(): raise AssertionError("missing raw evidence: " + rel)
-    return p.read_bytes()
+    raw = p.read_bytes()
+    if descriptor is not None:
+        if len(raw) != descriptor["bytes"]:
+            raise AssertionError("raw byte count mismatch: " + rel)
+        if hashlib.sha256(raw).hexdigest() != descriptor["sha256"]:
+            raise AssertionError("raw hash mismatch: " + rel)
+    return raw
 
 def _target(st, note, block):
     rows = [x for x in st["blocks"] if x[0] == note and x[1] == block]
@@ -22,16 +46,28 @@ def _target(st, note, block):
 def _check_cells(folder, cells):
     if [x.get("name") for x in cells or []] != ["precondition", "mutating_edit", "recovery_ui", "final_after"]:
         raise AssertionError("changed-body four-cell order missing")
+    seen = set()
     for cell in cells:
-        if cell["name"] == "recovery_ui":
-            raw = _raw(folder, cell["ui"])
+        if not isinstance(cell, dict):
+            raise AssertionError("changed-body cell is not an object")
+        name = cell["name"]
+        if name == "recovery_ui":
+            rel = cell.get("ui")
+            if not isinstance(rel, str):
+                raise AssertionError("recovery UI path missing")
+            raw = _raw(folder, rel)
             root = ET.fromstring(raw)
             hits = [n for n in root.iter("node") if n.get("package") == APP and n.get("content-desc") == "note-draft-status" and n.get("text") == "操作未完成：正文或草稿可能已变化，请保留输入并重新打开。" and n.get("class") == "android.widget.TextView" and n.get("visible-to-user") != "false" and n.get("bounds") != "[0,0][0,0]"]
             if len(hits) != 1: raise AssertionError("raw recovery refusal UI missing/hidden/wrong type")
+            seen.add(rel)
             continue
         dbs = cell.get("db", [])
         if not dbs: raise AssertionError("raw DB cell missing")
-        for rel in dbs + ([cell["draft"]] if cell.get("draft") else []): _raw(folder, rel)
+        for rel in [*dbs, *([cell["draft"]] if cell.get("draft") else [])]:
+            path = rel.get("path") if isinstance(rel, dict) else rel
+            if path in seen: raise AssertionError("duplicate raw artifact across cells: " + str(path))
+            seen.add(path)
+            _raw(folder, rel)
 
 def _command(folder, points, key, *, tap=True):
     if key not in points: raise AssertionError("missing action point: "+key)
@@ -67,21 +103,30 @@ def verify(folder: Path, manifest: str, api: int, nonce: str):
     if stop.get("argv",[])[-3:] != ["am","force-stop",APP]: raise AssertionError("saved/after force-stop is not the app")
     for key in ("recover.tap","recover-confirm.tap"):
         _command(folder,points,key)
-    canonical=ET.fromstring(_raw(folder,"raw/recovery-canonical.xml"))
+    def evidence_path(*names):
+        for name in names:
+            if (folder / name).is_file():
+                return name
+        raise AssertionError("missing raw UI evidence: " + ", ".join(names))
+    canonical_path = evidence_path("raw/recovery-canonical.xml", "recovery-canonical.xml")
+    confirm_path = evidence_path("raw/recover-confirm-dialog.xml", "recover-confirm-dialog.xml")
+    refusal_path = evidence_path("raw/recovery-refusal.xml", "recovery-refusal.xml")
+    canonical=ET.fromstring(_raw(folder,canonical_path))
     _visible(canonical, **{"content-desc":"文字内容", "class":"android.widget.EditText", "text":contract.formal})
-    dialog=ET.fromstring(_raw(folder,"raw/recover-confirm-dialog.xml"))
+    dialog=ET.fromstring(_raw(folder,confirm_path))
     _visible(dialog, **{"class":"android.widget.TextView", "text":"恢复草稿？"})
     _visible(dialog, **{"class":"android.widget.Button", "text":"恢复"})
-    refusal=ET.fromstring(_raw(folder,"raw/recovery-refusal.xml"))
+    refusal=ET.fromstring(_raw(folder,refusal_path))
     _visible(refusal, **{"content-desc":"note-draft-status", "class":"android.widget.TextView", "text":"操作未完成：正文或草稿可能已变化，请保留输入并重新打开。"})
     for stage in STAGES: c.stop_check(folder, stage, api)
     states = {stage: c.states(folder, stage) for stage in STAGES}
-    before, formal, final = states["daily-draft"], states["daily-ledger"], states["saved"]
+    before, formal, final, after = (states["daily-draft"], states["daily-ledger"], states["saved"], states["after"])
     owner_rows = [n for n in before["notes"] if n[0] == note]
     if len(owner_rows) != 1 or owner_rows[0][2] != title: raise AssertionError("wrong target note")
     old, new, fin = _target(before, note, block), _target(formal, note, block), _target(final, note, block)
     if old[4] != contract.original or new[4] != contract.formal or fin[4] != contract.formal: raise AssertionError("wrong canonical text sequence")
     if formal["revision"] != [(1, before["revision"][0][1] + 1)] or final != formal: raise AssertionError("formal/refusal changed revision or state")
+    if after != final: raise AssertionError("post-recovery/readback SQLite state changed")
     unrelated=lambda st:[x for x in st["blocks"] if x[:2] != (note,block)]
     if unrelated(before) != unrelated(formal): raise AssertionError("formal edit changed unrelated blocks")
     owner = owner_rows[0][1]
@@ -98,8 +143,8 @@ def verify(folder: Path, manifest: str, api: int, nonce: str):
             "artifacts": {
                 "precondition": ["daily-draft/pocket-v12.db", "raw/draft-before.bin"],
                 "mutating_edit": ["daily-ledger/pocket-v12.db", "raw/draft-after-formal.bin"],
-                "recovery_ui": ["raw/recovery-canonical.xml", "raw/recover-confirm-dialog.xml", "raw/recovery-refusal.xml"],
-                "final_after": ["saved/pocket-v12.db", "raw/draft-final.bin", "after/pocket-v12.db"]
+                "recovery_ui": [canonical_path, confirm_path, refusal_path],
+                "final_after": ["saved/pocket-v12.db", "after/pocket-v12.db", "raw/draft-final.bin"]
             }}
 
 if __name__ == "__main__":

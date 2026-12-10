@@ -34,7 +34,9 @@ def _save_xml(root: Path, name: str, xml) -> str:
 
 
 def _copy_raw(root: Path, source: Path, name: str) -> str:
-    path = root / "raw" / name
+    # `name` is already repository-relative (normally raw/<file>); do not
+    # prepend raw twice, or the record path and bytes diverge.
+    path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(source.read_bytes())
     return str(path.relative_to(root))

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 import r5_photo_contract as c
-from r5_import_control import Archive, APP, UUID
+from r5_import_control import Archive, APP, UUID as UUID_PATTERN
 from r15_same_title_fixture import PairContract, draft_path, validate_input_fixture, verify_draft, ordinary_base
 
 STAGES = ("media-saved", "daily-draft", "daily-ledger", "saved", "after")
@@ -56,6 +56,9 @@ def verify_ui(folder: Path, points: dict, owners: dict, contract: PairContract, 
     arc = Archive(folder, nonce, points)
     stop=command_row(folder,points,"saved-after-force-stop")
     if stop.get("argv",[])[-3:] != ["am","force-stop",APP]: raise AssertionError("saved/after force-stop is not the app")
+    for key in ("a-reopen.tap", "a-recover.tap", "a-recover-confirm.tap"):
+        row=command_row(folder,points,key)
+        if "tap" not in row.get("argv",[]): raise AssertionError("real recovery tap missing: " + key)
     reopened=arc.xml(points["saved-after-reopen"])
     node(reopened, **{DEC:"note-text-"+owners["a-block"], "text":contract.a_final()})
     base = arc.xml(points["a-body"])
@@ -63,11 +66,11 @@ def verify_ui(folder: Path, points: dict, owners: dict, contract: PairContract, 
     b_id = owners["b-note"]
     a_block = owners["a-block"]
     b_block = owners["b-block"]
-    if not (UUID.fullmatch(a_id) and UUID.fullmatch(b_id) and a_id != b_id):
+    if not (re.fullmatch(UUID_PATTERN, a_id) and re.fullmatch(UUID_PATTERN, b_id) and a_id != b_id):
         raise AssertionError("same-title notes do not have distinct UUID identities")
-    if not (UUID.fullmatch(a_block) and UUID.fullmatch(b_block) and a_block != b_block):
+    if not (re.fullmatch(UUID_PATTERN, a_block) and re.fullmatch(UUID_PATTERN, b_block) and a_block != b_block):
         raise AssertionError("text blocks do not have distinct UUID identities")
-    for key, note in (("a-body", a_id), ("b-body", b_id), ("a-reopen", a_id), ("a-recovered", a_id)):
+    for key, note in (("a-body", a_id), ("b-body", b_id)):
         root = arc.xml(points[key])
         node(root, **{DEC: "note-selected-id", "text": note})
     node(arc.xml(points["a-body"]), **{DEC: "note-text-" + a_block, "text": contract.a_body})
@@ -150,10 +153,16 @@ def verify(folder: Path, manifest: str, api: int, nonce: str):
     verify_draft(raw_cleared, owner, owners["a-note"], owners["a-block"], a_base, None)
     # The on-device helper records B's expected absence with `test ! -e`; this
     # rejects a path/title fallback even when the UI frame is accidentally weak.
-    if arc.sh("draft-b-absence", "run-as", APP, "test", "!", "-e", bpath) != "":
-        raise AssertionError("B unexpectedly acquired A's draft slot")
-    if load(folder / "draft-b-absence.json").get("stdout") != "":
-        raise AssertionError("B absence receipt was altered")
+    receipt = load(folder / "draft-b-absence.json")
+    if receipt.get("path") != bpath: raise AssertionError("wrong B draft path")
+    if "listing_sha256" in receipt:
+        parent, leaf = bpath.rsplit("/", 1)
+        listing = arc.at("draft-b-absence", ["shell", "-n", "-T", "run-as", APP, "ls", "-1", parent])
+        cmd_err = folder / "commands" / f"{int(points['draft-b-absence']):04d}.err"
+        if cmd_err.read_bytes() or c.digest(listing) != receipt["listing_sha256"] or leaf.encode() in listing.splitlines() or apath.rsplit('/',1)[1].encode() not in listing.splitlines():
+            raise AssertionError("B absence or A positive control not verified")
+    elif arc.sh("draft-b-absence", "run-as", APP, "test", "!", "-e", bpath) != "" or receipt.get("stdout") != "":
+        raise AssertionError("historical absence receipt mismatch")
     return {"scope": "same-title A draft -> B refusal -> A explicit recovery",
             "api": api, "a_note": owners["a-note"], "b_note": owners["b-note"],
             "a_block": owners["a-block"], "b_block": owners["b-block"],

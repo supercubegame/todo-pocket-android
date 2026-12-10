@@ -104,10 +104,13 @@ def host():
             try:validate_lane(z,26,fake,dig)
             except AssertionError:killed.append(key)
             else:raise AssertionError('surviving evidence mutation '+key)
-    result=c.controls();result['receipt_mutants']=killed;result['identity']=ident();store(E/'host.json',result);print(json.dumps(result,ensure_ascii=False))
+    from verify_note_drafts import session_selftest
+    result=c.controls();result['ordinary_draft_session']=session_selftest();result['receipt_mutants']=killed;result['identity']=ident();store(E/'host.json',result);print(json.dumps(result,ensure_ascii=False))
 
 def validate_host(v,x):
     need(v['identity']==x,'wrong host identity')
+    from verify_note_drafts import SESSION_LABELS
+    draft=v['ordinary_draft_session'];need(draft['status']=='PASS' and draft['scope']=='ACTUAL_JAVA_SESSION_WITH_MODELED_DB_NOT_ANDROID_SQLITE_UI_OR_RESTART' and draft['labels']==SESSION_LABELS and draft['checks']==len(SESSION_LABELS) and 'unrelated_change_resume_readonly' in draft['labels'] and 'legacy_unrelated_change_still_refused' in draft['labels'] and draft['compiled_session_mutants']==7,'daily draft host evidence missing')
     for key,n,wanted in [
         ('sqlite',20,{'only second same-amount plan received 400 cents','first receipt leaves net cash minus 1600 cents','expiry does not change real cash','overpay rolls back both the cash and link','close and reopen exact persisted rows'}),
         ('mutants_killed',5,{'other activity cannot claim this plan','cash amount mismatch','overpay rolls back','only second same-amount','no silent edit of event'}),
@@ -123,7 +126,7 @@ def report():
             raw=(f/(phase+'.out')).read_bytes();meta=load(f/(phase+'.json'));need(meta['stdout']==sha(raw) and meta['exit']==0 and meta['attempts']==1,'invalid raw instrumentation');text=raw.decode();need(text.splitlines().count('R5_RUNTIME '+r['nonce']+' '+x['sha']+' '+phase)==1,'stale raw log');(_baseline_raw(text,api,r['nonce'],'original') if phase==PHASES[0] else ledger_parse(text,api))
         db_replay(f/'result.db',r['nonce'],x['sha']);bad=load(f/'sql-refused.json');out=(f/'sql-refused.out').read_bytes();err=(f/'sql-refused.err').read_bytes();need(bad['exit']!=0 and bad['attempts']==1 and bad['stdout']==sha(out) and bad['stderr']==sha(err) and b'wrong plan or insufficient remaining credit' in out+err,'negative control absent')
         photo.replay(f/'photo',m,digest,api)
-    s=f"R5 preview `{x['sha'][:12]}`: API 26 + 34 installed identical preview bytes. Ledger, font and isolated SQL retained. Both ordinary system picker/restart/explicit selection paths verified from the distinct-UID receiver's ZIP. Not a phone, release or upgrade. App SHA-256 `{m['files']['app.apk']['sha256']}`. Run {x['run']}/{x['attempt']}.";print(s)
+    s=f"R5 preview `{x['sha'][:12]}`: API 26 + 34 installed identical preview bytes. Ledger, font and isolated SQL retained. Both ordinary notes restored an explicit draft after a cold reopen and one ¥20 expense; their unselected text and private tickets were excluded from the distinct-UID receiver's ZIP. No elapsed-day, linked rebate, phone, release or upgrade claim. App SHA-256 `{m['files']['app.apk']['sha256']}`. Run {x['run']}/{x['attempt']}.";print(s)
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:print(s,file=f)
 
 if __name__=='__main__':{'seal':seal,'device':device,'host':host,'report':report}[sys.argv[1]]()

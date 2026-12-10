@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as td:
  files={};
  for name,pkg in m.NAMES.items():
   f=m.P/name;f.write_bytes(('fixture-not-apk:'+name).encode());files[name]={'package':pkg,'bytes':f.stat().st_size,'sha256':m.h(f)}
- m.store(m.P/'pair.json',{'identity':x,'release_ready':False,'files':files,'cert':'1'*64});dig=m.h(m.P/'pair.json');os.environ['MANIFEST']=dig;host_fixture=c.controls();host_fixture.update(identity=x,receipt_mutants=['api','manifest','identity','nonce','status','phases','installed','bad_bytes','wrong_role','extra_pull']);m.store(p/'results/host/host.json',host_fixture)
+ m.store(m.P/'pair.json',{'identity':x,'release_ready':False,'files':files,'cert':'1'*64});dig=m.h(m.P/'pair.json');os.environ['MANIFEST']=dig;host_fixture=c.controls();from verify_note_drafts import SESSION_LABELS;host_fixture['ordinary_draft_session']=dict(status='PASS',scope='ACTUAL_JAVA_SESSION_WITH_MODELED_DB_NOT_ANDROID_SQLITE_UI_OR_RESTART',checks=len(SESSION_LABELS),labels=SESSION_LABELS,compiled_session_mutants=7);host_fixture.update(identity=x,receipt_mutants=['api','manifest','identity','nonce','status','phases','installed','bad_bytes','wrong_role','extra_pull']);m.store(p/'results/host/host.json',host_fixture)
  from verify_ledger_changes import required
  for api in (26,34):
   f=p/'results'/f'device-{api}';f.mkdir(parents=True);nonce=f'1234-1-{api}-original';ins={k:[dict(status='PASS',exact=True,actual_bytes=v['bytes'],expected_bytes=v['bytes'],actual_sha256=v['sha256'],expected_sha256=v['sha256'],transfer={'attempts':1,'returncode':0})] for k,v in files.items()};m.store(f/'lane.json',dict(identity=x,api=api,nonce=nonce,manifest=dig,installed=ins,phases=m.PHASES,status='PASS'))

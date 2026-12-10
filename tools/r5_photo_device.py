@@ -183,7 +183,7 @@ class Wire:
         for n in c.DB_FILES:
             if n in names:
                 (d/n).write_bytes(self.private(c.APP,'databases/'+n));transfers[n]=self.seq
-        if stage in ('imports','failed-copy'):
+        if stage in ('imports','failed-copy','media-saved','daily-draft','daily-ledger','saved','after'):
             c.put(d/'acquired.json',transfers);c.verify_snapshot(self.f,stage)
         return c.states(self.f,stage)
     def receiver_clean(self):
@@ -257,7 +257,9 @@ def device(f,m,manifest,api):
         data=d.snap('imports');c.copy_delta(pre,data,target,list(seen));bs=sorted((q for q in data['blocks'] if q[0]==target),key=lambda q:q[2]);d.owner(target)
         for i,q in enumerate(bs):
             d.stage='caption-'+str(i);d.tap(d.app(scroll=True,**{'content-desc':'note-image-edit-'+q[1]}));d.app(**{'content-desc':'image-private','checked':str(i!=1).lower()});d.field('image-caption',c.cap(t)[i]);d.press('保存');d.app(text=c.cap(t)[i],scroll=True)
-        d.snap('saved');d.owner(target)
+        from r5_daily_resume import device as ordinary_resume
+        collected=d.snap('media-saved');owner,=[n[1] for n in collected['notes'] if n[0]==target]
+        ordinary_resume(d,m,manifest,target,owner)
         for i,q in enumerate(bs):
             d.app(scroll=True,**{'content-desc':'note-image-privacy-'+q[1],'text':'非私有图片' if i==1 else '私有图片'});d.app('reopen-'+str(i),scroll=True,text=c.cap(t)[i]);
         d.stage='ordinary-note-share';d.press('分享此笔记');attrs={'class':'android.widget.CheckedTextView','text':'1. 图片：'+c.cap(t)[1]};d.tap(d.app('blocks-empty',**attrs,checked='false'));d.app('blocks-checked',**attrs,checked='true');d.press('生成预览')

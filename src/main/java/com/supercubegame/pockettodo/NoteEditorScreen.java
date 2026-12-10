@@ -763,7 +763,7 @@ public final class NoteEditorScreen {
         final NoteDraftStore store;
         final NoteDraftStore.Slot slot;
         final android.database.sqlite.SQLiteDatabase connection;
-        final String note,block,base,initial;
+        final String note,block,base,initial,persistedBase;
         final List<NoteDocument.Block> blocks;
         NoteDraftStore.Record record;
         private boolean terminal,usingDraft;
@@ -783,10 +783,31 @@ public final class NoteEditorScreen {
                     if(block!=null&&(target==null||target.kind!=NoteDocument.Kind.TEXT))throw new IllegalStateException("文字块已不存在");
                     initial=target==null?"":target.text;
                     base=MediaRepository.digest(app.exportState());
+                    persistedBase=target==null?base:ordinaryTextBase(owner,target);
                     record=store.read(slot);
                     connection.setTransactionSuccessful();
                 }finally{connection.endTransaction();}
             }
+        }
+        // Separate the persisted recovery anchor from the full-state, open-dialog transaction guard.
+        // This exception is ONLY for an existing text block of an active ordinary note.
+        // No text draft restores a photo, sharing consent, accounting fact or another block's old snapshot.
+        private String ordinaryTextBase(long owner,NoteDocument.Block target)throws IOException{
+            String select="SELECT n.title FROM notes n JOIN activities a ON a.id=n.activity_id WHERE n.id=? AND n.activity_id=? AND a.archived=0 AND NOT EXISTS(SELECT 1 FROM field_notes f WHERE f.note_id=n.id)";
+            try(Cursor c=connection.rawQuery(select,new String[]{note,Long.toString(owner)})){
+                if(!c.moveToFirst())return base;
+                ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                try(java.io.DataOutputStream out=new java.io.DataOutputStream(bytes)){
+                    out.writeUTF("pocket/ordinary-text-draft/1");out.writeLong(owner);
+                    anchorString(out,note);anchorString(out,c.getString(0));anchorString(out,target.id);
+                    out.writeBoolean(target.privateContent);anchorString(out,target.text);
+                }
+                return MediaRepository.digest(bytes.toByteArray());
+            }
+        }
+        private static void anchorString(java.io.DataOutputStream out,String text)throws IOException{
+            // Length-framed UTF-16 code units: exact even for long text; no separator or modified-UTF limit.
+            out.writeInt(text.length());out.writeChars(text);
         }
         private static boolean sameBlocks(List<NoteDocument.Block> a,List<NoteDocument.Block> b){
             if(b==null||a.size()!=b.size())return false;
@@ -816,7 +837,7 @@ public final class NoteEditorScreen {
                 active();noOuter();connection.beginTransaction();
                 try{
                     unchanged();
-                    record=store.save(slot,record.token,base,text);usingDraft=true;
+                    record=store.save(slot,record.token,persistedBase,text);usingDraft=true;
                     connection.setTransactionSuccessful();
                 }finally{connection.endTransaction();}
             }
@@ -825,7 +846,9 @@ public final class NoteEditorScreen {
             synchronized(app){
                 active();noOuter();connection.beginTransaction();
                 try{
-                    unchanged();currentDraft();record.requireBase(base);
+                    unchanged();currentDraft();
+                    // Old drafts stored the whole database digest. Accept those only against that exact state.
+                    record.requireBase(base.equals(record.base)?base:persistedBase);
                     usingDraft=true;connection.setTransactionSuccessful();return record.text;
                 }finally{connection.endTransaction();}
             }

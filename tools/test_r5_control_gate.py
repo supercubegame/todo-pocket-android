@@ -70,6 +70,12 @@ def jobs_cases(e):
             no(role + '/' + (bad or 'missing'), lambda: g.check_jobs(g.REQUIRED, g.REQUIRED, {**OK, role: bad}), role + ':')
     g.check_jobs(g.REQUIRED, g.REQUIRED, OK); g.check_jobs(g.OUTSIDE, g.OUTSIDE, OFF)
     yes('two explicitly skipped controls only outside scope', True)
+    pair=copy.deepcopy(e);pair['before']=g.PAIR_PARENT
+    yes('new daily child requires the 2-device-only route',g.scope('pull_request',g.REPO,pair)==g.PAIR)
+    g.check_jobs(g.PAIR,g.PAIR,OFF)
+    no('pair cannot claim original control success',lambda:g.check_jobs(g.PAIR,g.PAIR,OK),'expected skipped')
+    no('missing ordinary device is never an optional control',lambda:g.check_jobs(g.PAIR,g.PAIR,dict(OFF,DEVICE='skipped')),'DEVICE: skipped')
+    no('unknown future sync cannot silently inherit daily allowance',lambda:g.check_jobs(g.scope('pull_request',g.REPO,dict(pair,before='0'*40)),g.PAIR,OFF),'disagrees with event')
     no('unapproved arm ran', lambda: g.check_jobs(g.OUTSIDE, g.OUTSIDE, dict(OFF, CONTROL='success')), 'expected skipped')
 
 

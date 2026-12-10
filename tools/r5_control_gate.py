@@ -13,8 +13,9 @@ PARENT = '590f6557237322237e57aa8491f75efdc1c32eba'
 PAIR_PARENT = 'bd9e0c7b13587157a43789218fe807bb0702dd29'
 # R14 is the only approved parent for the next candidate. Pin the full SHA.
 R14_HEAD = '1983c1796a2facc5142ee0194fb63c01d2e425f4'
-R15_HEAD = 'e3a4d8496014a9e536d1b1848abcce2690d1eb9f'
-REQUIRED, OUTSIDE, PAIR, NEXT = 'required', 'outside', 'daily-pair', 'r15-counterexamples'
+R15_HEAD = '2374be193ab597c9ad50c02314a2ac260711eb24'
+R18_HEAD = 'a81a4833eea04d1c682d5990873d995cec71c8a9'
+REQUIRED, OUTSIDE, PAIR, NEXT, R16 = 'required', 'outside', 'daily-pair', 'r15-counterexamples', 'r16-text-cancel'
 
 
 def require(ok, reason):
@@ -37,6 +38,8 @@ def scope(event_name, repository, event):
     # R14's completed A/B is not a parent approval for R15. The next child
     # gets the API26/API34 pair only; the old API26 A/B remains skipped.
     before = event.get('before')
+    if before == R18_HEAD:
+        return R16
     if before == R15_HEAD:
         return NEXT
     if before == R14_HEAD:
@@ -62,7 +65,7 @@ def admit(event, candidate, attempt, *, approved_parent=PARENT):
 
 
 def check_jobs(mode, elected, results):
-    require(mode in (REQUIRED, PAIR, NEXT, OUTSIDE) and elected == mode, 'host election missing or disagrees with event')
+    require(mode in (REQUIRED, PAIR, NEXT, R16, OUTSIDE) and elected == mode, 'host election missing or disagrees with event')
     for k in ('HOST', 'BUILD', 'DEVICE'):
         require(results[k] == 'success', f'{k}: {results[k]}')
     expected = 'success' if mode == REQUIRED else 'skipped'
@@ -90,8 +93,8 @@ def main(command):
     event = json.loads(Path(env['GITHUB_EVENT_PATH']).read_bytes())
     mode = scope(env['GITHUB_EVENT_NAME'], env['GITHUB_REPOSITORY'], event)
     if command == 'plan':
-        if mode in (REQUIRED, PAIR, NEXT):
-            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD}[mode]
+        if mode in (REQUIRED, PAIR, NEXT, R16):
+            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R18_HEAD}[mode]
             admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
         with open(env['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('control_mode=' + mode, file=f)
@@ -99,14 +102,17 @@ def main(command):
         return
     require(command in ('jobs', 'evidence'), 'unknown gate command')
     check_jobs(mode, env['ELECTED'], env)
-    if mode in (REQUIRED, PAIR, NEXT):
-        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD}[mode]
+    if mode in (REQUIRED, PAIR, NEXT, R16):
+        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R18_HEAD}[mode]
         admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
     if command == 'jobs':
         msg = ' '.join(k + '=' + env[k] for k in ('HOST', 'BUILD', 'DEVICE', 'CONTROL', 'COMPARISON'))
     elif mode == REQUIRED:
         import r5_ci as ci
         msg = check_evidence(Path.cwd(), ci.pair(), env['MANIFEST'])
+    elif mode == R16:
+        import r16_replay
+        ci = __import__('r5_ci'); pair = ci.pair(); msg = json.dumps(r16_replay.report(Path('results'), pair['identity'], env['MANIFEST'], pair), sort_keys=True)
     elif mode == NEXT:
         import r5_ci as ci
         from r15_evidence_contract import validate_report

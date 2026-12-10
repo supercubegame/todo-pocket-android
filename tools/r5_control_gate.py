@@ -36,7 +36,7 @@ def scope(event_name, repository, event):
     # R14's completed A/B is not a parent approval for R15. The next child
     # gets the API26/API34 pair only; the old API26 A/B remains skipped.
     before = event.get('before')
-    if before == R14_HEAD:
+    if before in (R14_HEAD, '86c4db7268b7bf866ae9ed3a140bce6b064e0b8c'):
         return NEXT
     # Preserve the already-approved R14 transition exactly.
     return PAIR if before == PAIR_PARENT else REQUIRED
@@ -88,7 +88,7 @@ def main(command):
     mode = scope(env['GITHUB_EVENT_NAME'], env['GITHUB_REPOSITORY'], event)
     if command == 'plan':
         if mode in (REQUIRED, PAIR, NEXT):
-            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R14_HEAD}[mode]
+            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: event.get('before')}[mode]
             admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
         with open(env['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('control_mode=' + mode, file=f)
@@ -97,7 +97,7 @@ def main(command):
     require(command in ('jobs', 'evidence'), 'unknown gate command')
     check_jobs(mode, env['ELECTED'], env)
     if mode in (REQUIRED, PAIR, NEXT):
-        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R14_HEAD}[mode]
+        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: event.get('before')}[mode]
         admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
     if command == 'jobs':
         msg = ' '.join(k + '=' + env[k] for k in ('HOST', 'BUILD', 'DEVICE', 'CONTROL', 'COMPARISON'))

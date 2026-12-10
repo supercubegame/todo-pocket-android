@@ -126,7 +126,7 @@ def wiring(j):
        [('plan','python3 tools/r5_control_gate.py plan',None)], 'unconditional host plan')
     ck(sum(l.strip().split(' >')[0]=='python3 tools/test_r5_control_gate.py' for s in h['steps']
            for l in s.get('run','').splitlines())==1, 'host gate selftest not executed')
-    ck(d['needs']=='build' and d['strategy']=={'fail-fast':False,'matrix':{'api':[26,34]}}
+    ck(b['needs']=='host' and d['needs']==['host','build'] and d['env']['R5_MODE']==h['outputs']['control_mode'].replace('steps.plan','needs.host') and d['strategy']=={'fail-fast':False,'matrix':{'api':[26,34]}}
        and a['strategy']=={'fail-fast':False,'matrix':{'arm':['normal','after_app_exit']}}, 'matrix mismatch')
     ck(a['needs']==['host','build'] and a['if']==ELECT, 'control election')
     ck(c['needs']==['host','build','import-control'] and c['if']==

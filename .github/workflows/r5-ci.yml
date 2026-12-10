@@ -40,6 +40,8 @@ jobs:
           cat r5-evidence/host.out
           python3 tools/test_r5_import_control.py >r5-evidence/import-control-host.json 2>r5-evidence/import-control-host.err || { rc=$?; cat r5-evidence/import-control-host.err; exit "$rc"; }
           python3 tools/test_r5_control_gate.py >r5-evidence/control-gate-host.json
+          PYTHONPATH=tools python3 tests/test_r15_route_pure.py tools/r5_control_gate.py >r5-evidence/r15-route.out
+          PYTHONPATH=tools python3 tests/test_r15_evidence_contract.py >r5-evidence/r15-contract.out
           python3 tools/test_r5_receipts.py >r5-evidence/report-selftest.json 2>r5-evidence/report-selftest.err || { rc=$?; cat r5-evidence/report-selftest.err; exit "$rc"; }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

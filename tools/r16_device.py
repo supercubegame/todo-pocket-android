@@ -87,6 +87,9 @@ def snapshot(d: Wire, root: Path, label: str, api: int):
     need(len(names) == len(set(names)), "duplicate database directory entries")
     (dest / "directory.txt").write_text("\n".join(names) + "\n")
     for name in names:
+        # LedgerChangeChecks creates a separate UUID-v4 database, never a note DB companion.
+        if re.fullmatch(r"ledger-check-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}[.]db", name):
+            continue  # retained in directory.txt, not part of the primary snapshot
         need(name in c.DB_FILES, "unexpected database companion " + name)
         (dest / name).write_bytes(d.private(APP, "databases/" + name))
     local = dest / "pocket-v12.db"

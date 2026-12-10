@@ -384,7 +384,10 @@ def _unsaved_case(d, case_root: Path, preflight):
     _type_exact(d, field, "R16Unsaved")
     keyboard = _hide_keyboard_with_back(d, "R16Unsaved")
     cancel = _cancel_editor(d); _return_activity(d)
-    _open_activity(d, ids["activity"]); _choose_note(d, 1, ids["title"], ids["note"])
+    d.app(**{"content-desc": "activity-details-scroll"})
+    d.app(scroll=True, **{"content-desc": "note-count-" + str(ids["owner"])})
+    d.tap(d.app(scroll=True, text="笔记", **{"class": BUTTON, "enabled": "true", "clickable": "true"}))
+    _choose_note(d, 1, ids["title"], ids["note"])
     d.app(scroll=True, **{"content-desc": "note-text-" + ids["block"], "text": "R16Original"})
     # Wire.save is an evidence side effect and returns None. Read d.last after it.
     reopened_root = d.last

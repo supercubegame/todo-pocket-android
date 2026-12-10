@@ -14,7 +14,7 @@ PAIR_PARENT = 'bd9e0c7b13587157a43789218fe807bb0702dd29'
 # R14 is the only approved parent for the next candidate. Pin the full SHA.
 R14_HEAD = '1983c1796a2facc5142ee0194fb63c01d2e425f4'
 R15_HEAD = '2374be193ab597c9ad50c02314a2ac260711eb24'
-R21_HEAD = '90593d99d7d34088e5e8625e823f87cc1cbdbdf0'
+R22_HEAD = '0664611c3f50e464385196688ad865e506e4b8a7'
 REQUIRED, OUTSIDE, PAIR, NEXT, R16 = 'required', 'outside', 'daily-pair', 'r15-counterexamples', 'r16-text-cancel'
 
 
@@ -38,7 +38,7 @@ def scope(event_name, repository, event):
     # R14's completed A/B is not a parent approval for R15. The next child
     # gets the API26/API34 pair only; the old API26 A/B remains skipped.
     before = event.get('before')
-    if before == R21_HEAD:
+    if before == R22_HEAD:
         return R16
     if before == R15_HEAD:
         return NEXT
@@ -94,7 +94,7 @@ def main(command):
     mode = scope(env['GITHUB_EVENT_NAME'], env['GITHUB_REPOSITORY'], event)
     if command == 'plan':
         if mode in (REQUIRED, PAIR, NEXT, R16):
-            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R21_HEAD}[mode]
+            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R22_HEAD}[mode]
             admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
         with open(env['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('control_mode=' + mode, file=f)
@@ -103,7 +103,7 @@ def main(command):
     require(command in ('jobs', 'evidence'), 'unknown gate command')
     check_jobs(mode, env['ELECTED'], env)
     if mode in (REQUIRED, PAIR, NEXT, R16):
-        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R21_HEAD}[mode]
+        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R22_HEAD}[mode]
         admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
     if command == 'jobs':
         msg = ' '.join(k + '=' + env[k] for k in ('HOST', 'BUILD', 'DEVICE', 'CONTROL', 'COMPARISON'))

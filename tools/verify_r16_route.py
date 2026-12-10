@@ -63,8 +63,8 @@ def selftest():
          "Wire launch/press interface changed")
     need("permission_error_used_as_absence" in device and "ls", "parent-listing absence proof missing")
     gate = (ROOT / "tools/r5_control_gate.py").read_text()
-    need("R21_HEAD = '90593d99d7d34088e5e8625e823f87cc1cbdbdf0'" in gate and "r16-text-cancel" in gate, "R16 parent gate missing")
-    need("approved_parent=approved" in gate and "R16: R21_HEAD" in gate, "direct-parent admission missing")
+    need("R22_HEAD = '0664611c3f50e464385196688ad865e506e4b8a7'" in gate and "r16-text-cancel" in gate, "R16 parent gate missing")
+    need("approved_parent=approved" in gate and "R16: R22_HEAD" in gate, "direct-parent admission missing")
     need("first_failure" in device and "injected R16 case failure" in device,
          "first failure / case fault injection path missing")
     need("def schedule_cases(" in device and "fault_shared" in device,

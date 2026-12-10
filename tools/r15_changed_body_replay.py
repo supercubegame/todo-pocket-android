@@ -5,7 +5,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 import r5_photo_contract as c
 from r5_import_control import APP
-from r15_same_title_fixture import verify_draft, ordinary_base, draft_slot
+from r15_same_title_fixture import ChangedBodyContract, validate_input_fixture, verify_draft, ordinary_base, draft_slot
 
 STAGES = ("daily-draft", "daily-ledger", "saved", "after")
 
@@ -56,6 +56,11 @@ def verify(folder: Path, manifest: str, api: int, nonce: str):
     if not isinstance(identity, dict) or c.token({"identity": identity}, manifest, api) != nonce:
         raise AssertionError("changed-body nonce is not derived from current identity/manifest/API")
     note, block, title = rec["note"], rec["block"], rec["title"]
+    contract = ChangedBodyContract()
+    validate_input_fixture(nonce)
+    if (title != contract.title or rec.get("original", contract.original) != contract.original
+            or rec.get("formal", contract.formal) != contract.formal):
+        raise AssertionError("changed-body input contract mismatch")
     _check_cells(folder, rec.get("cells"))
     points=rec.get("points",{})
     stop= _command(folder,points,"saved-after-force-stop",tap=False)
@@ -63,7 +68,7 @@ def verify(folder: Path, manifest: str, api: int, nonce: str):
     for key in ("recover.tap","recover-confirm.tap"):
         _command(folder,points,key)
     canonical=ET.fromstring(_raw(folder,"raw/recovery-canonical.xml"))
-    _visible(canonical, **{"content-desc":"文字内容", "class":"android.widget.EditText", "text":"R15-formal-v2"})
+    _visible(canonical, **{"content-desc":"文字内容", "class":"android.widget.EditText", "text":contract.formal})
     dialog=ET.fromstring(_raw(folder,"raw/recover-confirm-dialog.xml"))
     _visible(dialog, **{"class":"android.widget.TextView", "text":"恢复草稿？"})
     _visible(dialog, **{"class":"android.widget.Button", "text":"恢复"})
@@ -75,7 +80,7 @@ def verify(folder: Path, manifest: str, api: int, nonce: str):
     owner_rows = [n for n in before["notes"] if n[0] == note]
     if len(owner_rows) != 1 or owner_rows[0][2] != title: raise AssertionError("wrong target note")
     old, new, fin = _target(before, note, block), _target(formal, note, block), _target(final, note, block)
-    if old[4] != "R15-original" or new[4] != "R15-formal-v2" or fin[4] != "R15-formal-v2": raise AssertionError("wrong canonical text sequence")
+    if old[4] != contract.original or new[4] != contract.formal or fin[4] != contract.formal: raise AssertionError("wrong canonical text sequence")
     if formal["revision"] != [(1, before["revision"][0][1] + 1)] or final != formal: raise AssertionError("formal/refusal changed revision or state")
     unrelated=lambda st:[x for x in st["blocks"] if x[:2] != (note,block)]
     if unrelated(before) != unrelated(formal): raise AssertionError("formal edit changed unrelated blocks")
@@ -83,8 +88,8 @@ def verify(folder: Path, manifest: str, api: int, nonce: str):
     apath = "files/note-drafts/" + hashlib.sha256(draft_slot(owner,note,block)).hexdigest() + ".draft"
     raw_before, raw_formal, raw_final = (_raw(folder, "raw/"+x) for x in ("draft-before.bin","draft-after-formal.bin","draft-final.bin"))
     if not (raw_before == raw_formal == raw_final): raise AssertionError("old draft raw bytes changed")
-    base = ordinary_base(owner, title, note, block, "R15-original")
-    token = verify_draft(raw_before, owner, note, block, base, "R15-old-draft")
+    base = ordinary_base(owner, title, note, block, contract.original)
+    token = verify_draft(raw_before, owner, note, block, base, contract.draft())
     return {"id":"changed_body_stale_draft", "status":"PASS", "replay":"raw_sqlite_wire_ui", "token":token,
             "draft_sha256":hashlib.sha256(raw_before).hexdigest(), "canonical_before":old[4],
             "canonical_after_formal":new[4], "canonical_after_refusal":fin[4],

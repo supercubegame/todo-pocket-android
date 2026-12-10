@@ -1,5 +1,5 @@
 """One disposable pair, independent Android lanes; never signs/releases a product."""
-import copy, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, time, shlex
+import copy, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, time, shlex, traceback
 from pathlib import Path
 from xml.etree import ElementTree as ET
 import r5_contracts as c
@@ -63,6 +63,65 @@ def db_replay(p,nonce,source):
         need(db.execute("SELECT id,activity_id,kind,cents FROM ledger ORDER BY id").fetchall()==[('in4',1,'INCOME',400),('p1',1,'PLANNED',600),('p2',1,'PLANNED',600),('p3',2,'PLANNED',600),('spend',1,'EXPENSE',2000)],'wrong cash/rollback')
         need(db.execute('PRAGMA integrity_check').fetchall()==[('ok',)] and not db.execute('PRAGMA foreign_key_check').fetchall(),'invalid DB')
 
+class BatchFailure(RuntimeError): pass
+
+
+def run_batch(E, m, api, manifest, *, preflight_ok=True, runners=None, replays=None, reset=None, cells_fn=None):
+    """Run old picker, same-title, and changed-body exactly once each.
+
+    This is called only after the shared APK/device/legacy phases succeed.
+    Each case has its own reset namespace and exception receipt; one failure
+    never prevents the remaining cases.  ``runners`` is host-test injection
+    only and is not used by production execution.
+    """
+    from r15_counterexamples_device import _clear_data, _cells
+    from r15_same_title_device import run as same_run
+    from r15_same_title_replay import verify as same_replay
+    from r15_changed_body_device import run as changed_run
+    from r15_changed_body_replay import verify as changed_replay
+    from r5_photo_device import device as old_run
+    import r5_photo_contract as pc
+    root=E/'r15'; root.mkdir(parents=True, exist_ok=True)
+    names=('old_picker','same_title_foreign_note','changed_body_stale_draft')
+    if not preflight_ok:
+        rows=[{'id':n,'status':'NOT_EXECUTED','reason':'shared preflight failed'} for n in names]
+        store(root/'batch-status.json',{'schema':1,'api':api,'status':'FAILED','cases':rows,'first_exception':{'type':'PreflightFailure','message':'shared preflight failed'}})
+        return rows
+    if runners is None:
+        runners={'old_picker':old_run,'same_title_foreign_note':same_run,'changed_body_stale_draft':changed_run}
+    if replays is None:
+        replays={'same_title_foreign_note':same_replay,'changed_body_stale_draft':changed_replay}
+    if reset is None: reset=_clear_data
+    if cells_fn is None: cells_fn=_cells
+    rows=[]; first=None
+    for case in names:
+        row={'id':case,'status':'NOT_EXECUTED'}
+        case_root=E/'photo' if case=='old_picker' else root/('same_title' if case.startswith('same') else 'changed_body')
+        try:
+            reset(root/('isolation-old' if case=='old_picker' else 'isolation-'+case), api, f'{m["identity"]["run"]}-{m["identity"]["attempt"]}-{api}-{case}')
+            if case=='old_picker':
+                result=runners[case](case_root,m,manifest,api)
+                row.update({'status':'PASS','evidence':'photo','replay':result})
+            elif case=='same_title_foreign_note':
+                runners[case](case_root,m,manifest,api)
+                rec=json.loads((case_root/'record.json').read_text()); result=replays[case](case_root,manifest,api,rec['nonce'])
+                row.update({'status':'PASS','evidence':'r15/same_title','replay':result,'case_root':'same_title','cells':cells_fn(case,case_root)})
+            else:
+                runners[case](case_root,m,manifest,api)
+                rec=json.loads((case_root/'record.json').read_text()); result=replays[case](case_root,manifest,api,rec['nonce'])
+                row.update({'status':'PASS','evidence':'r15/changed_body','replay':result,'case_root':'changed_body','cells':cells_fn(case,case_root)})
+        except Exception as exc:
+            row.update({'status':'FAILED','first_exception':{'type':type(exc).__name__,'message':str(exc),'traceback':traceback.format_exc()}})
+            if first is None: first=row['first_exception']
+        rows.append(row)
+    summary={'schema':1,'api':api,'status':'PASS' if all(x['status']=='PASS' for x in rows) else 'FAILED','cases':rows,'first_exception':first}
+    store(root/'batch-status.json',summary)
+    if summary['status']=='PASS':
+        report={'schema':2,'scope':'r15-draft-negative-controls','api':api,'identity':m['identity'],'manifest':manifest,'attempt':m['identity']['attempt'],'old_ab_artifacts':[],'cases':[{'id':x['id'],'case_root':x['case_root'],'replay':x['replay'],'cells':x['cells']} for x in rows[1:]]}
+        store(root/'counterexamples.json',report)
+    else: raise BatchFailure('R15 batch failed: '+(first['message'] if first else 'unknown'))
+    return rows
+
 def device():
     m=pair();api=int(os.environ['TEST_API']);need(api in (26,34),'unexpected API');x=ident();nonce=f"{x['run']}-{x['attempt']}-{api}-original";a=['adb','-s','emulator-5554'];rec=dict(identity=x,api=api,nonce=nonce,manifest=os.environ['MANIFEST'],installed={},phases=[],status='INCOMPLETE');E.mkdir(exist_ok=True)
     try:
@@ -82,15 +141,12 @@ def device():
         db.commit();db.close();run('push-fixture',a+['push',f,dbfile],30);cmd=a+['shell','-T','sqlite3','-batch','-bail',dbfile];prefix=b'PRAGMA foreign_keys=ON;\n';cash="INSERT INTO ledger VALUES('in4',1,'2026-12-08','INCOME',400,'','fixture',4);"
         out=run('sql-seed',cmd,30,prefix+c.SQL.read_bytes()+f"\nBEGIN;{cash} INSERT INTO r5_links VALUES('ok',1,'p2','in4',400);CREATE TABLE r5_witness(nonce TEXT,source TEXT); INSERT INTO r5_witness VALUES('{nonce}','{x['sha']}');COMMIT; SELECT '{nonce}',sqlite_version();\n".encode());need(re.fullmatch(re.escape(nonce)+r'\|\d+\.\d+\.\d+(?:\.\d+)?',out.decode().strip()),'no device sqlite execution')
         wrong=cash.replace("'in4'","'bad'").replace('400','201').replace("'fixture',4","'fixture',5");run('sql-refused',cmd,30,prefix+f"BEGIN;{wrong} INSERT INTO r5_links VALUES('bad',1,'p2','bad',201);COMMIT;\n".encode(),'wrong plan or insufficient remaining credit');run('pull-db',a+['pull',dbfile,E/'result.db'],30);db_replay(E/'result.db',nonce,x['sha']);rec['phases'].append(PHASES[2]);
-        from r5_photo_device import device as receive
-        receive(E/'photo',m,os.environ['MANIFEST'],api);rec['phases'].append(photo.PHASE)
-        # R15 is an additive check in the existing API matrix lane. It uses
-        # separate app data cleared by the helper; it never starts the old
-        # API26 A/B control job or a second build.
-        if os.environ.get('R5_MODE') == 'r15-counterexamples':
-            from r15_counterexamples_device import run as r15_run
-            r15_run(E/'r15',m,os.environ['MANIFEST'],api)
-            rec['r15'] = 'PASS'
+        if os.environ.get('R5_MODE')=='r15-counterexamples':
+            rec['batch_cases']=run_batch(E,m,api,os.environ['MANIFEST'],preflight_ok=True)
+        else:
+            from r5_photo_device import device as receive
+            receive(E/'photo',m,os.environ['MANIFEST'],api)
+        rec['phases'].append(photo.PHASE)
         rec['status']='PASS'
     finally:store(E/'lane.json',rec)
 

@@ -17,12 +17,13 @@ from r5_import_control import APP, Recorder
 from r5_daily_resume import hide_keyboard
 from r5_photo_device import Wire
 from r15_same_title_device import BUTTON, EDIT, UUID
-from r15_same_title_fixture import draft_path
+from r15_same_title_fixture import ChangedBodyContract, draft_path, validate_input_fixture
 
-ORIGINAL = "R15-original"
-DRAFT = ORIGINAL + "-old-draft"
-FORMAL = "R15-formal-v2"
-TITLE_PREFIX = "R15Conflict"
+CONFLICT = ChangedBodyContract()
+ORIGINAL = CONFLICT.original
+DRAFT = CONFLICT.draft()
+FORMAL = CONFLICT.formal
+TITLE_PREFIX = CONFLICT.title
 
 
 def _save_xml(root: Path, name: str, xml) -> str:
@@ -115,11 +116,16 @@ def _snapshot_cell(root: Path, stage: str, draft_file: str | None, name: str) ->
 
 def run(root: Path, m: dict, manifest: str, api: int):
     if api not in (26, 34): raise AssertionError("R15 requires API26/API34")
-    root.mkdir(parents=True, exist_ok=False)
     import r5_photo_contract as photo
     nonce = photo.token(m, manifest, api)
+    # Do not relax Wire.field; fail host-side if any producer value would be
+    # rejected by the pinned R14 fixture input guard.
+    validate_input_fixture(nonce)
+    root.mkdir(parents=True, exist_ok=False)
     d = Wire(root, nonce, api); info = {"schema": 1, "scope": "changed-body-stale-draft",
-        "manifest": manifest, "api": api, "nonce": nonce, "identity": m["identity"], "points": {}}
+        "manifest": manifest, "api": api, "nonce": nonce, "identity": m["identity"],
+        "title": TITLE_PREFIX, "original": ORIGINAL, "draft": DRAFT, "formal": FORMAL,
+        "points": {}}
     rec = Recorder(root, d, info); rec.save()
     global CURRENT_BLOCK
     try:
@@ -131,9 +137,9 @@ def run(root: Path, m: dict, manifest: str, api: int):
         # Session 1: save a private draft, then cancel. This must be a real UI action.
         _open_editor(d, note, block)
         field = d.app(**{"content-desc": "文字内容", "class": EDIT, "text": ORIGINAL}); d.tap(field)
-        d.sh("input", "keyevent", "KEYCODE_MOVE_END"); d.sh("input", "text", "-old-draft")
+        d.sh("input", "keyevent", "KEYCODE_MOVE_END"); d.sh("input", "text", CONFLICT.draft_suffix)
         if d.app(**{"content-desc": "文字内容", "class": EDIT, "text": DRAFT}).get("text") != DRAFT:
-            raise AssertionError("draft text differs from ORIGINAL + -old-draft")
+            raise AssertionError("draft text differs from ORIGINAL + draft suffix")
         save_draft = d.app(**{"content-desc": "note-draft-save", "class": BUTTON}); d.tap(save_draft)
         _observe(d, rec, "draft-saved", **{"content-desc": "note-draft-status", "text": "草稿已保存，正文未修改。"})
         d.tap(d.app(text="取消", **{"class": BUTTON})); rec.pin("draft-cancel.tap")

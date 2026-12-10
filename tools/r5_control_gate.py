@@ -13,6 +13,7 @@ PARENT = '590f6557237322237e57aa8491f75efdc1c32eba'
 PAIR_PARENT = 'bd9e0c7b13587157a43789218fe807bb0702dd29'
 # R14 is the only approved parent for the next candidate. Pin the full SHA.
 R14_HEAD = '1983c1796a2facc5142ee0194fb63c01d2e425f4'
+R15_HEAD = '2374be193ab597c9ad50c02314a2ac260711eb24'
 REQUIRED, OUTSIDE, PAIR, NEXT = 'required', 'outside', 'daily-pair', 'r15-counterexamples'
 
 
@@ -36,8 +37,10 @@ def scope(event_name, repository, event):
     # R14's completed A/B is not a parent approval for R15. The next child
     # gets the API26/API34 pair only; the old API26 A/B remains skipped.
     before = event.get('before')
-    if before in (R14_HEAD, '86c4db7268b7bf866ae9ed3a140bce6b064e0b8c'):
+    if before == R15_HEAD:
         return NEXT
+    if before == R14_HEAD:
+        return OUTSIDE
     # Preserve the already-approved R14 transition exactly.
     return PAIR if before == PAIR_PARENT else REQUIRED
 
@@ -88,7 +91,7 @@ def main(command):
     mode = scope(env['GITHUB_EVENT_NAME'], env['GITHUB_REPOSITORY'], event)
     if command == 'plan':
         if mode in (REQUIRED, PAIR, NEXT):
-            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: event.get('before')}[mode]
+            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD}[mode]
             admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
         with open(env['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('control_mode=' + mode, file=f)
@@ -97,7 +100,7 @@ def main(command):
     require(command in ('jobs', 'evidence'), 'unknown gate command')
     check_jobs(mode, env['ELECTED'], env)
     if mode in (REQUIRED, PAIR, NEXT):
-        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: event.get('before')}[mode]
+        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD}[mode]
         admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
     if command == 'jobs':
         msg = ' '.join(k + '=' + env[k] for k in ('HOST', 'BUILD', 'DEVICE', 'CONTROL', 'COMPARISON'))

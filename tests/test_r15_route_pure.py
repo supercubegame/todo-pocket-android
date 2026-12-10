@@ -14,7 +14,7 @@ spec = importlib.util.spec_from_file_location('r15_gate_under_test', SOURCE)
 g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
 
 def event(head='a'*40, before=None):
-    before = g.R14_HEAD if before is None else before
+    before = g.R15_HEAD if before is None else before
     repo={'full_name':g.REPO}
     return {'action':'synchronize','before':before,'after':head,'number':8,
       'pull_request':{'number':8,'base':{'ref':'main','repo':repo.copy()},
@@ -30,9 +30,10 @@ def statuses(mode):
     x={'HOST':'success','BUILD':'success','DEVICE':'success','CONTROL':'skipped','COMPARISON':'skipped'}
     return x
 
-# Pure routing: exact R14 child is NEXT; R14's prior transition remains PAIR.
+# Pure routing: direct child of #16 is NEXT; fixed R14 itself is not.
 assert g.scope('pull_request',g.REPO,event()) == g.NEXT
 assert g.scope('pull_request',g.REPO,event(before=g.PAIR_PARENT)) == g.PAIR
+assert g.scope('pull_request',g.REPO,event(before=g.R14_HEAD)) == g.OUTSIDE
 assert g.scope('pull_request',g.REPO,event(before=g.PARENT)) == g.REQUIRED
 assert g.scope('push',g.REPO,{}) == g.OUTSIDE
 # NEXT cannot claim old A/B success, or omit a real device lane.
@@ -60,13 +61,13 @@ with tempfile.TemporaryDirectory(prefix='r15-route-') as td:
         try: return fn()
         finally: g.git=real
     e=event(head)
-    with contextlib.chdir(repo): with_parents([g.R14_HEAD], lambda: g.admit(e,head,'1',approved_parent=g.R14_HEAD))
-    with contextlib.chdir(repo): rejects(lambda: with_parents([g.R14_HEAD], lambda: g.admit(e,head,'2',approved_parent=g.R14_HEAD)),'first-attempt')
-    with contextlib.chdir(repo): rejects(lambda: with_parents([g.R14_HEAD], lambda: g.admit(e,'b'*40,'1',approved_parent=g.R14_HEAD)),'checked-out PR head')
-    with contextlib.chdir(repo): rejects(lambda: with_parents([g.R14_HEAD], lambda: g.admit(dict(e,after='c'*40),head,'1',approved_parent=g.R14_HEAD)),'sync after')
-    with contextlib.chdir(repo): rejects(lambda: with_parents([g.PAIR_PARENT], lambda: g.admit(dict(e,before=g.PAIR_PARENT),head,'1',approved_parent=g.R14_HEAD)),'direct-parent')
-    with contextlib.chdir(repo): rejects(lambda: with_parents([g.PAIR_PARENT], lambda: g.admit(e,head,'1',approved_parent=g.R14_HEAD)),'direct-parent')
-    with contextlib.chdir(repo): rejects(lambda: with_parents([g.R14_HEAD,g.PAIR_PARENT], lambda: g.admit(e,head,'1',approved_parent=g.R14_HEAD)),'direct-parent')
+    with contextlib.chdir(repo): with_parents([g.R15_HEAD], lambda: g.admit(e,head,'1',approved_parent=g.R15_HEAD))
+    with contextlib.chdir(repo): rejects(lambda: with_parents([g.R15_HEAD], lambda: g.admit(e,head,'2',approved_parent=g.R15_HEAD)),'first-attempt')
+    with contextlib.chdir(repo): rejects(lambda: with_parents([g.R15_HEAD], lambda: g.admit(e,'b'*40,'1',approved_parent=g.R15_HEAD)),'checked-out PR head')
+    with contextlib.chdir(repo): rejects(lambda: with_parents([g.R15_HEAD], lambda: g.admit(dict(e,after='c'*40),head,'1',approved_parent=g.R15_HEAD)),'sync after')
+    with contextlib.chdir(repo): rejects(lambda: with_parents([g.PAIR_PARENT], lambda: g.admit(dict(e,before=g.PAIR_PARENT),head,'1',approved_parent=g.R15_HEAD)),'direct-parent')
+    with contextlib.chdir(repo): rejects(lambda: with_parents([g.PAIR_PARENT], lambda: g.admit(e,head,'1',approved_parent=g.R15_HEAD)),'direct-parent')
+    with contextlib.chdir(repo): rejects(lambda: with_parents([g.R14_HEAD,g.PAIR_PARENT], lambda: g.admit(e,head,'1',approved_parent=g.R15_HEAD)),'direct-parent')
 # No route can use an R14 result as an R15 candidate: old head is not an R14_HEAD child.
 assert g.scope('pull_request',g.REPO,event(head=g.R14_HEAD,before=g.PAIR_PARENT)) == g.PAIR
 print('PASS: R15 route pure/admission cases; old A/B skipped; attempt 1 and exact checked-out child enforced')

@@ -40,6 +40,8 @@ jobs:
           cat r5-evidence/host.out
           python3 tools/test_r5_import_control.py >r5-evidence/import-control-host.json 2>r5-evidence/import-control-host.err || { rc=$?; cat r5-evidence/import-control-host.err; exit "$rc"; }
           python3 tools/test_r5_control_gate.py >r5-evidence/control-gate-host.json
+          PYTHONPATH=tools python3 tests/test_r5_batch.py >r5-evidence/batch-selftest.out
+          PYTHONPATH=tools python3 tests/test_r15_input_fixture.py >r5-evidence/input-selftest.out
           PYTHONPATH=tools python3 tests/test_r15_route_pure.py tools/r5_control_gate.py >r5-evidence/r15-route.out
           PYTHONPATH=tools python3 tests/test_r15_evidence_contract.py >r5-evidence/r15-contract.out
           python3 tools/test_r5_receipts.py >r5-evidence/report-selftest.json 2>r5-evidence/report-selftest.err || { rc=$?; cat r5-evidence/report-selftest.err; exit "$rc"; }
@@ -239,15 +241,22 @@ jobs:
           name: host-${{ github.run_id }}-${{ github.run_attempt }}
           path: results/host/
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: always()
         with:
           name: device-26-${{ github.run_id }}-${{ github.run_attempt }}
           path: results/device-26/
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: always()
         with:
           name: device-34-${{ github.run_id }}-${{ github.run_attempt }}
           path: results/device-34/
       - name: Replay both raw logs and pulled databases independently
         run: python3 tools/r5_ci.py report
+      - name: Collect R15 diagnostics without weakening acceptance
+        if: always()
+        continue-on-error: true
+        run: |
+          python3 tools/r15_diagnostic.py || true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         if: ${{ env.ELECTED == 'required' }}
         with:
@@ -265,6 +274,15 @@ jobs:
           path: results/import-comparison/
       - name: Require agreement between both raw controls and the published comparison
         run: python3 tools/r5_control_gate.py evidence
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: r15-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            r15-diagnostic.json
+            results/device-*/r15/batch-status.json
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: checked-preview-not-release-${{ github.run_id }}-${{ github.run_attempt }}

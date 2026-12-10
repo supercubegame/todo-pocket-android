@@ -15,7 +15,7 @@ import r5_photo_contract as c
 from r5_import_control import APP, Recorder
 from r5_daily_resume import hide_keyboard
 from r5_photo_device import Wire
-from r15_same_title_fixture import PairContract, draft_path
+from r15_same_title_fixture import PairContract, draft_path, validate_input_fixture
 
 EDIT = "android.widget.EditText"
 BUTTON = "android.widget.Button"
@@ -79,8 +79,11 @@ def run(root: Path, m: dict, manifest: str, api: int):
     """Execute only the same-title UI scenario; returns replay JSON."""
     if api not in (26, 34):
         raise AssertionError("R15 requires API26 or API34")
+    t = c.token(m, manifest, api)
+    # Keep the pinned [A-Za-z0-9]+ Wire.field/input text guard unchanged.
+    validate_input_fixture(t)
     root.mkdir(parents=True, exist_ok=False)
-    t = c.token(m, manifest, api); d = Wire(root, t, api)
+    d = Wire(root, t, api)
     contract = PairContract(); title = contract.title(t)
     info = {"schema": 1, "manifest": manifest, "api": api, "nonce": t,
             "identity": m["identity"], "points": {}, "owners": {}, "stages": ["media-saved", "daily-draft", "daily-ledger", "saved", "after"]}

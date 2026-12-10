@@ -14,7 +14,7 @@ from pathlib import Path
 
 import r5_photo_contract as c
 from r5_import_control import Archive, APP, UUID
-from r15_same_title_fixture import PairContract, draft_path, verify_draft, ordinary_base
+from r15_same_title_fixture import PairContract, draft_path, validate_input_fixture, verify_draft, ordinary_base
 
 STAGES = ("media-saved", "daily-draft", "daily-ledger", "saved", "after")
 EDIT = "android.widget.EditText"
@@ -100,6 +100,7 @@ def verify(folder: Path, manifest: str, api: int, nonce: str):
         raise AssertionError("same-title nonce is not derived from current identity/manifest/API")
     c.need(set(STAGES) <= set(record.get("stages", STAGES)), "missing R15 stage declaration")
     contract = PairContract()
+    validate_input_fixture(nonce)
     arc = Archive(folder, nonce, points)
     verify_ui(folder, points, owners, contract, nonce)
     for stage in STAGES:

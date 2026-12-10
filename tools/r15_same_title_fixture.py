@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+WIRE_INPUT = re.compile(r"[A-Za-z0-9]+")
 MAGIC = 0x50544452
 WIRE_VERSION = 1
 TAG = b"pocket/ordinary-text-draft/1"
@@ -103,11 +104,14 @@ def verify_draft(raw: bytes, owner: int, note: str, block: str,
 @dataclass(frozen=True)
 class PairContract:
     """Only text/UI constants; IDs remain observations from the device."""
+    # Every value passed through Wire.field or adb input text must satisfy the
+    # pinned R14 fixture guard ([A-Za-z0-9]+).  Keep punctuation/space cases
+    # out of the producer rather than weakening that guard.
     title_prefix: str = "Same"
-    a_body: str = "A-original"
-    a_draft_suffix: str = "-draft"
-    b_body: str = "B-original"
-    final_suffix: str = "-done"
+    a_body: str = "Aoriginal"
+    a_draft_suffix: str = "draft"
+    b_body: str = "Boriginal"
+    final_suffix: str = "done"
 
     def title(self, nonce: str) -> str:
         return self.title_prefix + nonce[:8]
@@ -119,13 +123,62 @@ class PairContract:
         return self.a_draft() + self.final_suffix
 
 
+
+@dataclass(frozen=True)
+class ChangedBodyContract:
+    """Text values used by the stale-draft producer and its replay.
+
+    The Android product accepts ordinary Unicode, but the pinned host/device
+    Wire.field helper deliberately accepts only alphanumeric fixture text.
+    These values therefore exercise the product conflict path without changing
+    the input rule or silently losing punctuation during ``input text``.
+    """
+    group: str = "R15Group"
+    title: str = "R15Conflict"
+    original: str = "R15original"
+    draft_suffix: str = "olddraft"
+    formal: str = "R15formalv2"
+
+    def draft(self) -> str:
+        return self.original + self.draft_suffix
+
+
+def input_fixture_values(nonce: str) -> dict[str, tuple[str, ...]]:
+    """Return every producer value that reaches Wire.field/input text."""
+    pair = PairContract()
+    changed = ChangedBodyContract()
+    short = nonce[:8]
+    return {
+        "same_title": (
+            "Group" + short, "Campaign" + short, pair.title(nonce),
+            pair.a_body, pair.a_draft_suffix, pair.b_body, pair.final_suffix,
+        ),
+        "changed_body": (
+            changed.group, changed.title, changed.original,
+            changed.draft_suffix, changed.formal,
+        ),
+    }
+
+
+def validate_input_fixture(nonce: str) -> dict[str, tuple[str, ...]]:
+    """Strict host preflight; rejects colon, whitespace, hyphen and empty text."""
+    values = input_fixture_values(nonce)
+    for scope, items in values.items():
+        for value in items:
+            if WIRE_INPUT.fullmatch(value) is None:
+                raise ValueError(f"unsafe Wire.field/input text fixture {scope}: {value!r}")
+    return values
+
 def write_host_contract(folder: Path, nonce: str) -> dict:
     """Write a small deterministic host fixture, never an Android DB or APK."""
     c = PairContract()
+    validate_input_fixture(nonce)
+    changed = ChangedBodyContract()
     result = {"scope": "host-contract-only", "nonce": nonce,
               "title": c.title(nonce), "a_body": c.a_body,
               "a_draft": c.a_draft(), "b_body": c.b_body,
-              "a_final": c.a_final()}
+              "a_final": c.a_final(), "changed_original": changed.original,
+              "changed_draft": changed.draft(), "changed_formal": changed.formal}
     folder.mkdir(parents=True, exist_ok=False)
     (folder / "contract.json").write_text(__import__("json").dumps(result, ensure_ascii=False, indent=2) + "\n")
     return result

@@ -147,7 +147,7 @@ def device():
             rec['batch_cases']=run_batch(E,m,api,os.environ['MANIFEST'],preflight_ok=True)
         elif mode=='r16-text-cancel':
             from r16_device import run as r16_run
-            rec['r16']=r16_run(E/'r16',m,os.environ['MANIFEST'],api)
+            rec['r16']=r16_run(E/'r16',x,os.environ['MANIFEST'],api)
             need(rec['r16']['status']=='PASS' and rec['r16']['schema']==2 and rec['r16']['labels']==['empty_save_with_draft_rejected_readonly','unsaved_cancel_return_reopen_readonly','keyboard_back_distinct_from_cancel'],'R16 device route incomplete')
         else:
             from r5_photo_device import device as receive

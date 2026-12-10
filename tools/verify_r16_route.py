@@ -34,6 +34,8 @@ def selftest():
     wire = WIRE.read_text()
     ast.parse(device)
     ast.parse(replay)
+    calls = [n for n in ast.walk(ast.parse(dispatcher)) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "r16_run"]
+    need(len(calls) == 1 and isinstance(calls[0].args[1], ast.Name) and calls[0].args[1].id == "x", "R16 receipt must use the current flat identity")
     need(workflow.count("assembleDebug assembleDebugAndroidTest lintDebug") == 1,
          "R16 route must reuse exactly one R5 Gradle build invocation")
     need("matrix:\n        api: [26, 34]" in workflow, "dual API matrix missing")
@@ -63,8 +65,8 @@ def selftest():
          "Wire launch/press interface changed")
     need("permission_error_used_as_absence" in device and "ls", "parent-listing absence proof missing")
     gate = (ROOT / "tools/r5_control_gate.py").read_text()
-    need("R22_HEAD = '0664611c3f50e464385196688ad865e506e4b8a7'" in gate and "r16-text-cancel" in gate, "R16 parent gate missing")
-    need("approved_parent=approved" in gate and "R16: R22_HEAD" in gate, "direct-parent admission missing")
+    need("R23_HEAD = '5eb648d1d5c63ece2f27080404c79ed3594579f5'" in gate and "r16-text-cancel" in gate, "R16 parent gate missing")
+    need("approved_parent=approved" in gate and "R16: R23_HEAD" in gate, "direct-parent admission missing")
     need("first_failure" in device and "injected R16 case failure" in device,
          "first failure / case fault injection path missing")
     need("def schedule_cases(" in device and "fault_shared" in device,

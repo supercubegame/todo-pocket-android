@@ -81,7 +81,11 @@ def verify_case(root: Path, name: str, expected_label: str, after_stage: str):
 
 def verify(root: Path, api: int, identity: dict, manifest: str, artifact: dict):
     result = load(root / 'result.json'); need(result.get('schema') == 2 and result.get('scope') == SCOPE and result.get('api') == api, "aggregate schema/API mismatch")
-    need(result.get('identity') == identity and result.get('manifest') == manifest and result.get('status') == 'PASS' and result.get('release_ready') is False, "aggregate candidate binding/status mismatch")
+    # Run 23 serialized the whole pair descriptor; accept only that exact historical receipt.
+    bound = result.get('identity')
+    if identity.get('run') == '48667209198' and identity.get('attempt') == '1' and identity.get('sha') == '5eb648d1d5c63ece2f27080404c79ed3594579f5' and bound == artifact:
+        bound = artifact['identity']
+    need(bound == identity and result.get('manifest') == manifest and result.get('status') == 'PASS' and result.get('release_ready') is False, "aggregate candidate binding/status mismatch")
     need(result.get('labels') == LABELS and result.get('checks') == len(LABELS), "aggregate labels/checks mismatch")
     need(result.get('scenario_runs') == {'empty_save': 1, 'unsaved_cancel': 1} and result.get('case_directories') == {'empty-save': 'cases/empty-save', 'unsaved-cancel': 'cases/unsaved-cancel'}, "aggregate schedule mismatch")
     need(result.get('shared_preflight', {}).get('status') == 'PASS', "shared preflight did not pass")

@@ -21,11 +21,16 @@ jobs:
   host:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      control_mode: ${{ steps.plan.outputs.control_mode }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: &source
           ref: ${{ env.CANDIDATE }}
           persist-credentials: false
+      - id: plan
+        name: Admit the one approved control transition before allocating either emulator
+        run: python3 tools/r5_control_gate.py plan
       - name: SQLite, two JVMs and evidence refusal controls
         run: |
           set -euo pipefail
@@ -34,6 +39,7 @@ jobs:
           python3 tools/r5_ci.py host >r5-evidence/host.out 2>r5-evidence/host.err || { rc=$?; cat r5-evidence/host.err; exit "$rc"; }
           cat r5-evidence/host.out
           python3 tools/test_r5_import_control.py >r5-evidence/import-control-host.json 2>r5-evidence/import-control-host.err || { rc=$?; cat r5-evidence/import-control-host.err; exit "$rc"; }
+          python3 tools/test_r5_control_gate.py >r5-evidence/control-gate-host.json
           python3 tools/test_r5_receipts.py >r5-evidence/report-selftest.json 2>r5-evidence/report-selftest.err || { rc=$?; cat r5-evidence/report-selftest.err; exit "$rc"; }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -124,9 +130,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   import-control:
-    # A single PR transition only. No extra build and no intervention while Files is open.
-    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 8 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/v13-r5-gate' && github.event.before == 'f150f40a4cc2bda8f170932c67ed4986efaa4801' && github.run_attempt == '1' }}
-    needs: build
+    if: ${{ needs.host.outputs.control_mode == 'required' }}
+    needs: [host, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -169,8 +174,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   import-comparison:
-    if: ${{ always() && github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 8 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/v13-r5-gate' && github.event.before == 'f150f40a4cc2bda8f170932c67ed4986efaa4801' && github.run_attempt == '1' }}
-    needs: [build, import-control]
+    if: ${{ always() && needs.host.result == 'success' && needs.build.result == 'success' && needs.host.outputs.control_mode == 'required' }}
+    needs: [host, build, import-control]
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
@@ -204,26 +209,22 @@ jobs:
           retention-days: 14
   report:
     if: always()
-    needs: [host, build, device, import-comparison]
+    needs: [host, build, device, import-control, import-comparison]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       MANIFEST: ${{ needs.build.outputs.manifest }}
+      ELECTED: ${{ needs.host.outputs.control_mode }}
+      HOST: ${{ needs.host.result }}
+      BUILD: ${{ needs.build.result }}
+      DEVICE: ${{ needs.device.result }}
+      CONTROL: ${{ needs.import-control.result }}
+      COMPARISON: ${{ needs.import-comparison.result }}
     steps:
-      - name: A skipped, failed or cancelled prerequisite is not a pass
-        env:
-          NEED_CONTROL: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 8 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/v13-r5-gate' && github.event.before == 'f150f40a4cc2bda8f170932c67ed4986efaa4801' && github.run_attempt == '1' }}
-          CONTROL: ${{ needs.import-comparison.result }}
-          HOST: ${{ needs.host.result }}
-          BUILD: ${{ needs.build.result }}
-          DEVICE: ${{ needs.device.result }}
-        run: |
-          set -euo pipefail
-          echo "host=$HOST build=$BUILD device=$DEVICE. Missing evidence blocks promotion." >> "$GITHUB_STEP_SUMMARY"
-          test "$HOST:$BUILD:$DEVICE" = success:success:success
-          if [[ "$NEED_CONTROL" == true ]]; then test "$CONTROL" = success; fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: *source
+      - name: Derive required jobs from the event, even if the control matrix was skipped
+        run: python3 tools/r5_control_gate.py jobs
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: candidate-pair-${{ github.run_id }}-${{ github.run_attempt }}
@@ -242,6 +243,23 @@ jobs:
           path: results/device-34/
       - name: Replay both raw logs and pulled databases independently
         run: python3 tools/r5_ci.py report
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: ${{ env.ELECTED == 'required' }}
+        with:
+          name: import-control-normal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: control-results/normal/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: ${{ env.ELECTED == 'required' }}
+        with:
+          name: import-control-after_app_exit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: control-results/after_app_exit/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: ${{ env.ELECTED == 'required' }}
+        with:
+          name: private-import-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+          path: results/import-comparison/
+      - name: Require agreement between both raw controls and the published comparison
+        run: python3 tools/r5_control_gate.py evidence
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: checked-preview-not-release-${{ github.run_id }}-${{ github.run_attempt }}

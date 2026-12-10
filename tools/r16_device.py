@@ -143,6 +143,14 @@ def _note_body(d: Wire, text: str):
     return desc[10:]
 
 
+def _activity_list(d: Wire):
+    d.launch()
+    marker = {"content-desc": "activity-list-scroll"}
+    if not c.hits(d.xml(), {c.APP}, **marker):
+        d.tap(d.app(text="活动", **{"class": BUTTON, "clickable": "true", "enabled": "true"}))
+    d.app(**marker)
+
+
 def _open_activity(d: Wire, activity: str):
     """Open one activity whose note list is isolated to this case.
 
@@ -151,8 +159,7 @@ def _open_activity(d: Wire, activity: str):
     R16Empty exists; each case therefore gets its own activity and can safely
     assert ordinal 1 without selecting a prior note by title alone.
     """
-    d.launch()
-    d.press("活动")
+    _activity_list(d)
     d.app(**{"content-desc": c.STATUS, "text": "已保存到本机"})
     d.press(activity, True)
     d.app(**{"content-desc": c.STATUS, "text": "已保存到本机"})
@@ -162,8 +169,7 @@ def _open_activity(d: Wire, activity: str):
 
 def _create_case_activity(d: Wire, activity: str):
     """Create a fresh activity through the product UI, not SQLite/setup SQL."""
-    d.launch()
-    d.press("活动")
+    _activity_list(d)
     d.app(**{"content-desc": c.STATUS, "text": "已保存到本机"})
     d.press("添加活动", True)
     d.field("活动名称", fixture_text(activity))
@@ -274,8 +280,7 @@ def _shared_preflight(d):
     """Set up only shared product state; no case-owned note or block is created."""
     # The activity is not present on a fresh lane, so do not call _open_activity
     # until after this one-time category/activity creation succeeds.
-    d.launch()
-    d.press("活动")
+    _activity_list(d)
     d.app(**{"content-desc": c.STATUS, "text": "已保存到本机"})
     d.press("新建分类")
     d.field("分类名称", "R16Category")

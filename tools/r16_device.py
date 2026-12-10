@@ -107,11 +107,16 @@ def draft_listing(d: Wire, root: Path, label: str):
     # An untouched app may not have created note-drafts yet.  In that case
     # successfully list its readable parent and treat the child as empty; a
     # failed child lookup is never used as absence proof.
-    parent_entries = d.sh("run-as", APP, "ls", "-1", "files").splitlines()
-    need(all(n == "note-drafts" or n == ".lock" for n in parent_entries),
-         "unexpected files parent entry")
+    def listed(path):
+        entries = d.sh("run-as", APP, "ls", "-1", path).splitlines()
+        err = d.f / "commands" / f"{d.seq:04d}.err"
+        need(err.read_bytes() == b"", "directory listing emitted stderr: " + path)
+        need(len(entries) == len(set(entries)), "duplicate directory entry: " + path)
+        return entries
+    parent_entries = listed("files")
+    (root / (label + "-files-parent.txt")).write_text("\n".join(parent_entries) + "\n")
     if "note-drafts" in parent_entries:
-        names = d.sh("run-as", APP, "ls", "-1", parent).splitlines()
+        names = listed(parent)
     else:
         names = []
     need(all(n == ".lock" or re.fullmatch(r"[0-9a-f]{64}[.]draft", n) for n in names),

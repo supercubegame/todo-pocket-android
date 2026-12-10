@@ -61,9 +61,9 @@ def make_case(root, name, api):
 
 def empty_parent_listing_check():
     class ParentOnly:
-        def __init__(self, root): self.f=root; self.stage="host"; self.calls=[]
+        def __init__(self, root): self.f=root; self.stage="host"; self.calls=[]; self.seq=0; (root/"commands").mkdir(exist_ok=True)
         def sh(self, *args):
-            self.calls.append(args)
+            self.calls.append(args); self.seq+=1; (self.f/"commands"/f"{self.seq:04d}.err").write_bytes(b"")
             # files exists but note-drafts does not: successful parent listing.
             return "" if args[-1] == "files" else (_ for _ in ()).throw(AssertionError("child listing attempted"))
     with tempfile.TemporaryDirectory(prefix="r16-empty-parent-") as td:

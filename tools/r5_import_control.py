@@ -7,7 +7,8 @@ from xml.etree import ElementTree as ET
 import r5_photo_contract as c
 
 ARMS=('normal','after_app_exit'); PREFIX=['adb','-s','emulator-5554']; SH=['shell','-n','-T']; APP=c.APP
-HOME_ACTION=['input','keyevent','KEYCODE_HOME']; APP_LAUNCH=['-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-p',APP]; ENTRY=['am','start','-W',*APP_LAUNCH]; RESOLVE=['cmd','package','resolve-activity','--brief',*APP_LAUNCH]; COMPONENT=APP+'/com.supercubegame.pockettodo.MainActivity'
+HOME_ACTION=['input','keyevent','KEYCODE_HOME']; APP_LAUNCH=['-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER']; COMPONENT=APP+'/com.supercubegame.pockettodo.MainActivity'
+RESOLVE=['cmd','package','resolve-activity','--brief',*APP_LAUNCH,'-p',APP]; ENTRY=['am','start','-W',*APP_LAUNCH,'-n',COMPONENT]
 ABSENCE='p=$(pidof '+APP+'); r=$?; printf "preview %s:%s\\n" "$r" "$p"'
 UUID=r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
 CFG={'api':['getprop','ro.build.version.sdk'],'emulator':['getprop','ro.kernel.qemu'],'hardware':['getprop','ro.hardware'],'user':['am','get-current-user'],'fingerprint':['getprop','ro.build.fingerprint'],'abi':['getprop','ro.product.cpu.abi'],'size':['wm','size'],'density':['wm','density'],'font':['settings','get','system','font_scale'],'buildid':['getprop','ro.build.id'],'home_resolve':['cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN','-c','android.intent.category.HOME']}
@@ -37,6 +38,16 @@ def surface(raw):
 def launcher(raw):
     line=raw.decode().strip().splitlines()[-1];m=re.fullmatch(r'([A-Za-z][\w]*(?:\.[\w]+)+)/[.\w$]+',line)
     need(m is not None and m[1] not in {APP,c.TEST,'android',*c.DOCS},'cannot identify Home');return m[1]
+
+def launch_reply(stdout,stderr):
+    # API 26 can return exit 0 and an explicit refusal on stdout. A known warm-start
+    # warning is not proof either: still require one exact status, activity, then real UI/PID.
+    lines=stdout.decode('utf-8').splitlines();err=stderr.decode('utf-8').splitlines()
+    warm=re.compile(r'Warning: Activity not started, (?:its current task has been brought to the front|intent has been delivered to (?:the )?currently running top-most instance)\.?')
+    rejected=[s for s in lines if re.match(r'\s*(?:error\b|exception\b|failure\b|securityexception\b|java\.|warning:)',s,re.I) and not warm.fullmatch(s)]
+    rejected.extend(s for s in err if s.strip() and not warm.fullmatch(s))
+    need(not rejected,'preview entry rejected: '+' | '.join(rejected)[:700])
+    need([s for s in lines if s.startswith('Status:')]==['Status: ok'] and [s for s in lines if s.startswith('Activity:')]==['Activity: '+COMPONENT],'unconfirmed preview entry status/activity')
 
 def proc_tuple(pid,cmd,stat):
     n=pid.decode().strip();need(re.fullmatch('[1-9][0-9]+',n) and cmd.split(b'\0',1)[0]==APP.encode() and not cmd[len(APP):].strip(b'\0'),'not one identified preview process')
@@ -121,7 +132,9 @@ def device(arm):
         d.press('返回活动');d.press('返回分类');d.press('今天');d.app('at-app',**{'content-desc':'todo-list-scroll'});r.pin('at-app');old=r.proc('old');stage='lifecycle';d.stage=stage;r.sh('home',*HOME_ACTION);wait_home(d,home);d.save('at-home',d.last);r.pin('at-home')
         if arm=='after_app_exit':
             r.sh('end-preview','am','force-stop',APP);need(r.sh('absent',ABSENCE)=='preview 1:','old preview absence not confirmed')
-        wait_home(d,home);d.save('home-before-entry',d.last);r.pin('home-before-entry');r.sh('entry',*ENTRY);d.app('entry-home',**{'content-desc':'todo-list-scroll'});r.pin('entry-home');d.press('活动');d.press('Campaign'+t[:8],True);d.press('笔记',True);d.press('切换笔记');d.press('2. Same'+t[:8]);d.note_selected(target);r.pin('selected');new=r.proc('new');need((old==new)==(arm=='normal'),'wrong application lifecycle');need(r.rows('before-pick')==pre,'lifecycle changed persisted notes')
+        wait_home(d,home);d.save('home-before-entry',d.last);r.pin('home-before-entry')
+        stage=d.stage='entry';out=r.cmd('entry',*SH,*ENTRY);launch_reply(out,(root/'commands'/f'{d.seq:04d}.err').read_bytes())
+        stage=d.stage='entry-ui';d.app('entry-home',**{'content-desc':'todo-list-scroll'});r.pin('entry-home');d.press('活动');d.press('Campaign'+t[:8],True);d.press('笔记',True);d.press('切换笔记');d.press('2. Same'+t[:8]);d.note_selected(target);r.pin('selected');new=r.proc('new');need((old==new)==(arm=='normal'),'wrong application lifecycle');need(r.rows('before-pick')==pre,'lifecycle changed persisted notes')
         stage='open-private';d.stage=stage;d.press('加入图片');d.app(text=c.OPT,**{'class':'android.widget.CheckBox','checked':'false'});r.pin('private');d.press('从文件选择');r.pin('open');end=time.monotonic()+LIMIT
         while time.monotonic()<end:
             frame=d.xml();kind=surface(ET.tostring(frame))
@@ -135,7 +148,9 @@ def device(arm):
 class Archive:
     def __init__(self,f,t,points):self.f,self.t,self.pts=f,t,points
     def entry(self,i):
-        need(type(i)==int and i>0,'invalid command index');p=self.f/'commands'/f'{i:04d}';rec=c.load(p.with_suffix('.json'));out=p.with_suffix('.out').read_bytes();err=p.with_suffix('.err').read_bytes();need(rec['argv'][:3]==PREFIX and rec['stdout']==c.digest(out) and rec['stderr']==c.digest(err) and type(rec.get('exit')) is int and rec['exit']==0 and rec['attempts']==1 and not rec.get('timeout') and (not err or (rec['argv'][3:4]==['push'] and b'1 file pushed, 0 skipped' in err and b'error:' not in err.lower()) or (rec['argv'][3:]==SH+ENTRY and all(line.startswith(b'Warning: Activity not started, ') for line in err.splitlines()))),'failed/unbound command');return rec,out
+        need(type(i)==int and i>0,'invalid command index');p=self.f/'commands'/f'{i:04d}';rec=c.load(p.with_suffix('.json'));out=p.with_suffix('.out').read_bytes();err=p.with_suffix('.err').read_bytes();need(rec['argv'][:3]==PREFIX and rec['stdout']==c.digest(out) and rec['stderr']==c.digest(err) and type(rec.get('exit')) is int and rec['exit']==0 and rec['attempts']==1 and not rec.get('timeout') and (not err or (rec['argv'][3:4]==['push'] and b'1 file pushed, 0 skipped' in err and b'error:' not in err.lower()) or rec['argv'][3:]==SH+ENTRY),'failed/unbound command')
+        if rec['argv'][3:]==SH+ENTRY:launch_reply(out,err)
+        return rec,out
     def at(self,k,args,budget=30,data=None):
         rec,out=self.entry(self.pts[k]);need(rec['argv'][3:]==list(args) and rec['budget']==budget and rec.get('stdin_sha256')==(None if data is None else c.digest(data)),'wrong raw command: '+k);return out
     def sh(self,k,*args):return self.at(k,SH+list(args)).decode().strip()
@@ -158,7 +173,7 @@ def lane(f,arm,m,dig):
     for key in ('initial-target','selected'):c.one(a.owner(key,APP),{APP},**{'content-desc':'note-selected-id','text':target})
     need(a.sh('resolve-app',*RESOLVE).splitlines()[-1]==COMPONENT,'wrong resolved launcher activity');
     for k in ('at-app','entry-home'):c.one(a.owner(k,APP),{APP},**{'content-desc':'todo-list-scroll','class':'android.widget.ScrollView'})
-    a.owner('home-before-entry',home);old=a.proc('old');new=a.proc('new');a.sh('home',*HOME_ACTION);a.owner('at-home',home);launchlog=a.sh('entry',*ENTRY).splitlines();need('Status: ok' in launchlog and 'Activity: '+COMPONENT in launchlog,'preview launcher entry unconfirmed');need(p['home']<p['at-home']<p['entry'],'Home/entry order')
+    a.owner('home-before-entry',home);old=a.proc('old');new=a.proc('new');a.sh('home',*HOME_ACTION);a.owner('at-home',home);a.at('entry',SH+ENTRY);need(p['home']<p['at-home']<p['entry'],'Home/entry order')
     extra=('end-preview','absent') if arm==ARMS[1] else ();need(all((k in p)==bool(extra) for k in ('end-preview','absent')),'lifecycle arm mismatch');need((old==new)==(arm==ARMS[0]),'wrong application lifecycle');
     if extra:
         need(a.sh('end-preview','am','force-stop',APP)=='' and a.sh('absent',ABSENCE)=='preview 1:','preview exit not independently observed')
@@ -186,14 +201,26 @@ def lane(f,arm,m,dig):
 def compare(rows):
     need(len(rows)==2 and [v['arm'] for v in rows]==list(ARMS),'need both assigned arms');a,b=rows;need(a['boot']!=b['boot'],'same emulator boot is not two isolated samples');need(all(a[k]==b[k] for k in ('identity','manifest','configuration','fixture','logical_base')),'controls differ beyond application lifecycle');need(a['old_process']==a['new_process'] and b['old_process']!=b['new_process'],'mislabeled lifecycle');return {'scope':SCOPE,'arms':rows,'comparable_pairs':1,'private_imports_verified':sum(v['stored_private_import'] is True for v in rows),'independent_receipts_measured':0,'release_ready':False}
 
+def incomplete_detail(folder,arm,m,dig,err):
+    # Enrich a refusal only; this path can never turn an incomplete lane into a pass.
+    info={'replay_error':type(err).__name__+': '+str(err)}
+    try:
+        s=c.load(folder/'record.json');v=c.load(folder/'first-failure.json')
+        if (s.get('schema')==1 and s.get('scope')==SCOPE and s.get('arm')==arm and s.get('identity')==m['identity'] and s.get('manifest')==dig and s.get('token')==token(m,dig)
+            and type(v.get('attempts')) is int and v['attempts']==1 and all(isinstance(v.get(k),str) and v[k] for k in ('stage','error'))):
+            info['device_first_failure']={k:v[k] for k in ('stage','error','attempts')}
+    except (OSError,ValueError,AttributeError,TypeError,KeyError):pass
+    return info
+
 def main():
     import r5_ci as ci
     if len(sys.argv)==3 and sys.argv[1]=='device':device(sys.argv[2]);return 0
     if len(sys.argv)==2 and sys.argv[1]=='compare':
         m=ci.pair();dig=os.environ['MANIFEST'];rows=[];errors={}
         for arm in ARMS:
-            try:rows.append(lane(Path('control-results')/arm/'control',arm,m,dig))
-            except Exception as err:errors[arm]=type(err).__name__+': '+str(err)
+            folder=Path('control-results')/arm/'control'
+            try:rows.append(lane(folder,arm,m,dig))
+            except Exception as err:errors[arm]=incomplete_detail(folder,arm,m,dig,err)
         if errors:out={'scope':SCOPE,'arms_reviewed':rows,'incomplete':errors,'comparable_pairs':0,'release_ready':False};rc=2
         else:
             try:out=compare(rows);rc=0 if out['private_imports_verified']==2 else 1

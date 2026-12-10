@@ -49,6 +49,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   build:
+    # R15 admission is a host gate; do not build before host plan succeeds.
+    needs: host
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -90,7 +92,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   device:
-    needs: build
+    needs: [host, build]
     strategy:
       fail-fast: false
       matrix:
@@ -100,6 +102,7 @@ jobs:
     env:
       TEST_API: ${{ matrix.api }}
       MANIFEST: ${{ needs.build.outputs.manifest }}
+      R5_MODE: ${{ needs.host.outputs.control_mode }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: *source

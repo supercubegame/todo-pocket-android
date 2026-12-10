@@ -83,7 +83,15 @@ def device():
         out=run('sql-seed',cmd,30,prefix+c.SQL.read_bytes()+f"\nBEGIN;{cash} INSERT INTO r5_links VALUES('ok',1,'p2','in4',400);CREATE TABLE r5_witness(nonce TEXT,source TEXT); INSERT INTO r5_witness VALUES('{nonce}','{x['sha']}');COMMIT; SELECT '{nonce}',sqlite_version();\n".encode());need(re.fullmatch(re.escape(nonce)+r'\|\d+\.\d+\.\d+(?:\.\d+)?',out.decode().strip()),'no device sqlite execution')
         wrong=cash.replace("'in4'","'bad'").replace('400','201').replace("'fixture',4","'fixture',5");run('sql-refused',cmd,30,prefix+f"BEGIN;{wrong} INSERT INTO r5_links VALUES('bad',1,'p2','bad',201);COMMIT;\n".encode(),'wrong plan or insufficient remaining credit');run('pull-db',a+['pull',dbfile,E/'result.db'],30);db_replay(E/'result.db',nonce,x['sha']);rec['phases'].append(PHASES[2]);
         from r5_photo_device import device as receive
-        receive(E/'photo',m,os.environ['MANIFEST'],api);rec['phases'].append(photo.PHASE);rec['status']='PASS'
+        receive(E/'photo',m,os.environ['MANIFEST'],api);rec['phases'].append(photo.PHASE)
+        # R15 is an additive check in the existing API matrix lane. It uses
+        # separate app data cleared by the helper; it never starts the old
+        # API26 A/B control job or a second build.
+        if os.environ.get('R5_MODE') == 'r15-counterexamples':
+            from r15_counterexamples_device import run as r15_run
+            r15_run(E/'r15',m,os.environ['MANIFEST'],api)
+            rec['r15'] = 'PASS'
+        rec['status']='PASS'
     finally:store(E/'lane.json',rec)
 
 def validate_lane(r,api,m,digest):
@@ -126,6 +134,9 @@ def report():
             raw=(f/(phase+'.out')).read_bytes();meta=load(f/(phase+'.json'));need(meta['stdout']==sha(raw) and meta['exit']==0 and meta['attempts']==1,'invalid raw instrumentation');text=raw.decode();need(text.splitlines().count('R5_RUNTIME '+r['nonce']+' '+x['sha']+' '+phase)==1,'stale raw log');(_baseline_raw(text,api,r['nonce'],'original') if phase==PHASES[0] else ledger_parse(text,api))
         db_replay(f/'result.db',r['nonce'],x['sha']);bad=load(f/'sql-refused.json');out=(f/'sql-refused.out').read_bytes();err=(f/'sql-refused.err').read_bytes();need(bad['exit']!=0 and bad['attempts']==1 and bad['stdout']==sha(out) and bad['stderr']==sha(err) and b'wrong plan or insufficient remaining credit' in out+err,'negative control absent')
         photo.replay(f/'photo',m,digest,api)
+    if os.environ.get('ELECTED') == 'r15-counterexamples':
+        from r15_evidence_contract import validate_report
+        validate_report(Path('results'),x,digest)
     s=f"R5 preview `{x['sha'][:12]}`: API 26 + 34 installed identical preview bytes. Ledger, font and isolated SQL retained. Both ordinary notes restored an explicit draft after a cold reopen and one ¥20 expense; their unselected text and private tickets were excluded from the distinct-UID receiver's ZIP. No elapsed-day, linked rebate, phone, release or upgrade claim. App SHA-256 `{m['files']['app.apk']['sha256']}`. Run {x['run']}/{x['attempt']}.";print(s)
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:print(s,file=f)
 

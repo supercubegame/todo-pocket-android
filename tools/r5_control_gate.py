@@ -11,7 +11,9 @@ BRANCH = 'feat/v13-r5-gate'
 # One approved transition, not the definition of "required". Later syncs fail closed.
 PARENT = '590f6557237322237e57aa8491f75efdc1c32eba'
 PAIR_PARENT = 'bd9e0c7b13587157a43789218fe807bb0702dd29'
-REQUIRED, OUTSIDE, PAIR = 'required', 'outside', 'daily-pair'
+# R14 is the only approved parent for the next candidate. Pin the full SHA.
+R14_HEAD = '1983c1796a2facc5142ee0194fb63c01d2e425f4'
+REQUIRED, OUTSIDE, PAIR, NEXT = 'required', 'outside', 'daily-pair', 'r15-counterexamples'
 
 
 def require(ok, reason):
@@ -31,8 +33,13 @@ def scope(event_name, repository, event):
         return OUTSIDE
     if (p['head']['repo']['full_name'], p['head']['ref']) != (REPO, BRANCH):
         return OUTSIDE
-    # The completed A/B stays mandatory on its old transition. This next child may use only the main pair.
-    return PAIR if event.get('before') == PAIR_PARENT else REQUIRED
+    # R14's completed A/B is not a parent approval for R15. The next child
+    # gets the API26/API34 pair only; the old API26 A/B remains skipped.
+    before = event.get('before')
+    if before == R14_HEAD:
+        return NEXT
+    # Preserve the already-approved R14 transition exactly.
+    return PAIR if before == PAIR_PARENT else REQUIRED
 
 
 def git(*args):
@@ -52,7 +59,7 @@ def admit(event, candidate, attempt, *, approved_parent=PARENT):
 
 
 def check_jobs(mode, elected, results):
-    require(mode in (REQUIRED, PAIR, OUTSIDE) and elected == mode, 'host election missing or disagrees with event')
+    require(mode in (REQUIRED, PAIR, NEXT, OUTSIDE) and elected == mode, 'host election missing or disagrees with event')
     for k in ('HOST', 'BUILD', 'DEVICE'):
         require(results[k] == 'success', f'{k}: {results[k]}')
     expected = 'success' if mode == REQUIRED else 'skipped'
@@ -80,23 +87,29 @@ def main(command):
     event = json.loads(Path(env['GITHUB_EVENT_PATH']).read_bytes())
     mode = scope(env['GITHUB_EVENT_NAME'], env['GITHUB_REPOSITORY'], event)
     if command == 'plan':
-        if mode in (REQUIRED, PAIR):
-            admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=PAIR_PARENT if mode == PAIR else PARENT)
+        if mode in (REQUIRED, PAIR, NEXT):
+            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R14_HEAD}[mode]
+            admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
         with open(env['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('control_mode=' + mode, file=f)
         print('API26 A/B election:', mode)
         return
     require(command in ('jobs', 'evidence'), 'unknown gate command')
     check_jobs(mode, env['ELECTED'], env)
-    if mode in (REQUIRED, PAIR):
-        admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=PAIR_PARENT if mode == PAIR else PARENT)
+    if mode in (REQUIRED, PAIR, NEXT):
+        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R14_HEAD}[mode]
+        admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
     if command == 'jobs':
         msg = ' '.join(k + '=' + env[k] for k in ('HOST', 'BUILD', 'DEVICE', 'CONTROL', 'COMPARISON'))
     elif mode == REQUIRED:
         import r5_ci as ci
         msg = check_evidence(Path.cwd(), ci.pair(), env['MANIFEST'])
+    elif mode == NEXT:
+        import r5_ci as ci
+        from r15_evidence_contract import validate_report
+        msg = json.dumps(validate_report(Path.cwd() / 'results', ci.pair()['identity'], env['MANIFEST']), sort_keys=True)
     else:
-        msg = ('Ordinary draft/expense/explicit share, API26+34 only; old A/B arms excluded.' if mode == PAIR else 'Outside this one-shot A/B scope; no control arms counted.')
+        msg = 'Outside this one-shot A/B scope; no control arms counted.'
     with open(env['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
         print(msg, file=f)
     print(msg)

@@ -70,6 +70,12 @@ def _reset_case_surface(d):
     d.launch()
     d.app(**{'content-desc':old.c.STATUS,'text':'已保存到本机'})
 
+def verify_disabled_controls(frame):
+    for desc in ('note-draft-recover','note-draft-discard'):
+        hits=[n for n in frame.iter('node') if n.get('package')==APP and n.get('class')==BUTTON and n.get('content-desc')==desc and n.get('visible-to-user')!='false']
+        need(len(hits)==1 and hits[0].get('enabled')=='false','expected one visible disabled '+desc)
+        x,y,u,v=old.c.bounds(hits[0]);need(u>x and v>y,'invalid bounds '+desc)
+
 def _confirmation_action(d,root,label):
     """Open exactly one discard confirmation and activate exactly one button."""
     d.tap(d.app(**{'content-desc':'note-draft-discard','class':BUTTON}))
@@ -85,7 +91,7 @@ def _confirmation_action(d,root,label):
     d.app(**{'content-desc':'note-draft-status','text':'草稿已丢弃，正文和当前输入未修改。'})
     d.app(**{'content-desc':'文字内容','class':EDIT,'text':'R17InputB'})
     save_case_xml(d,root,'after-discard-confirm-ui')
-    need(d.app(**{'content-desc':'note-draft-recover','class':BUTTON}).get('enabled')=='false' and d.app(**{'content-desc':'note-draft-discard','class':BUTTON}).get('enabled')=='false','controls disabled after tombstone')
+    verify_disabled_controls(d.last)
     return 'confirm'
 
 def _case(d,root,api,label):

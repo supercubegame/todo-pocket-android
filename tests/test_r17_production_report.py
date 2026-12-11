@@ -183,7 +183,12 @@ class ActionWire:
     def save(self,*args): pass
     def tap(self,node): self.taps.append(node.get('text',''))
     def app(self,**attrs):
-        if attrs.get('content-desc') in ('note-draft-recover','note-draft-discard') and '丢弃' in self.taps: return {'content-desc':attrs.get('content-desc'),'class':producer.BUTTON,'clickable':'false','enabled':'false','text':''}
+        if '丢弃' in self.taps:
+            import xml.etree.ElementTree as ET
+            self.last=ET.Element('hierarchy')
+            for desc in ('note-draft-recover','note-draft-discard'):
+                ET.SubElement(self.last,'node',{'package':producer.APP,'class':producer.BUTTON,'content-desc':desc,'enabled':'false','bounds':'[0,0][80,40]'})
+            if attrs.get('content-desc') in ('note-draft-recover','note-draft-discard'): raise AssertionError('disabled control is not actionable')
         if attrs.get('content-desc')=='note-draft-discard': return {'content-desc':'note-draft-discard','class':producer.BUTTON,'clickable':'true','enabled':'true','text':''}
         return {'content-desc':attrs.get('content-desc',''),'class':attrs.get('class',''),'text':attrs.get('text',''),'enabled':'true','clickable':'true'}
 

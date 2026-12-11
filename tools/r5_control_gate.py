@@ -15,8 +15,8 @@ PAIR_PARENT = 'bd9e0c7b13587157a43789218fe807bb0702dd29'
 R14_HEAD = '1983c1796a2facc5142ee0194fb63c01d2e425f4'
 R15_HEAD = '2374be193ab597c9ad50c02314a2ac260711eb24'
 R23_HEAD = '5eb648d1d5c63ece2f27080404c79ed3594579f5'
-R24_HEAD = '55bf25b1a4058ab2c8e1a89755f6adb8e80134cd'
-R24_TREE = 'd8e92d4bc4a06ddb66402b97e6251372bcd99aed'
+R25_HEAD = '351324af9563ceb370c8096b8fbcb8c5b04408fc'
+R25_TREE = '66b76298db97f88d70e92f2a490c653fc704d21f'
 REQUIRED, OUTSIDE, PAIR, NEXT, R16, R17 = 'required', 'outside', 'daily-pair', 'r15-counterexamples', 'r16-text-cancel', 'r17-discard-confirm'
 
 
@@ -42,7 +42,7 @@ def scope(event_name, repository, event):
     before = event.get('before')
     if before == R23_HEAD:
         return R16
-    if before == R24_HEAD:
+    if before == R25_HEAD:
         return R17
     if before == R15_HEAD:
         return NEXT
@@ -98,7 +98,7 @@ def main(command):
     mode = scope(env['GITHUB_EVENT_NAME'], env['GITHUB_REPOSITORY'], event)
     if command == 'plan':
         if mode in (REQUIRED, PAIR, NEXT, R16, R17):
-            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R23_HEAD, R17: R24_HEAD}[mode]
+            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R23_HEAD, R17: R25_HEAD}[mode]
             admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
         with open(env['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('control_mode=' + mode, file=f)
@@ -107,7 +107,7 @@ def main(command):
     require(command in ('jobs', 'evidence'), 'unknown gate command')
     check_jobs(mode, env['ELECTED'], env)
     if mode in (REQUIRED, PAIR, NEXT, R16, R17):
-        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R23_HEAD, R17: R24_HEAD}[mode]
+        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R23_HEAD, R17: R25_HEAD}[mode]
         admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
     if command == 'jobs':
         msg = ' '.join(k + '=' + env[k] for k in ('HOST', 'BUILD', 'DEVICE', 'CONTROL', 'COMPARISON'))

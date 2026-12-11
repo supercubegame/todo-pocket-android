@@ -154,8 +154,18 @@ def _note_body(d: Wire, text: str):
 def _activity_list(d: Wire):
     d.launch()
     marker = {"content-desc": "activity-list-scroll"}
-    if not c.hits(d.xml(), {c.APP}, **marker):
-        d.tap(d.app(text="活动", **{"class": BUTTON, "clickable": "true", "enabled": "true"}))
+    for _ in range(3):
+        page = d.xml()
+        if c.hits(page, {c.APP}, **marker):
+            return
+        button = {"class": BUTTON, "clickable": "true", "enabled": "true"}
+        if c.hits(page, {c.APP}, **{"content-desc": "activity-details-scroll"}):
+            text = "返回分类"
+        elif c.hits(page, {c.APP}, text="返回活动", **button):
+            text = "返回活动"
+        else:
+            text = "活动"
+        d.tap(d.app(text=text, **button))
     d.app(**marker)
 
 

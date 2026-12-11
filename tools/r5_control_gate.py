@@ -17,7 +17,13 @@ R15_HEAD = '2374be193ab597c9ad50c02314a2ac260711eb24'
 R23_HEAD = '5eb648d1d5c63ece2f27080404c79ed3594579f5'
 R26_HEAD = '2b02334d8203f38986722915ddc68ecdcd04b681'
 R26_TREE = 'ee3fce69f9fd55e1b03d30b69aea753e18d8ad66'
-REQUIRED, OUTSIDE, PAIR, NEXT, R16, R17 = 'required', 'outside', 'daily-pair', 'r15-counterexamples', 'r16-text-cancel', 'r17-discard-confirm'
+# R18 is a one-shot #8 synchronize child of the exact #27 candidate.  The
+# tree is retained as provenance for the pair; the event gate itself relies on
+# the immutable direct-parent SHA because a PR head commit necessarily has a
+# different tree after this patch is applied.
+R18_PARENT = '0b64adf8c7f2b2c1eacbc423cbc0fda4cadb2219'
+R18_TREE = 'e60c8f642ce1031ec2444b315a4c1f676d4c1e26'
+REQUIRED, OUTSIDE, PAIR, NEXT, R16, R17, R18 = 'required', 'outside', 'daily-pair', 'r15-counterexamples', 'r16-text-cancel', 'r17-discard-confirm', 'r18-cross-business-day'
 
 
 def require(ok, reason):
@@ -40,6 +46,8 @@ def scope(event_name, repository, event):
     # R14's completed A/B is not a parent approval for R15. The next child
     # gets the API26/API34 pair only; the old API26 A/B remains skipped.
     before = event.get('before')
+    if before == R18_PARENT:
+        return R18
     if before == R23_HEAD:
         return R16
     if before == R26_HEAD:
@@ -56,20 +64,24 @@ def git(*args):
     return subprocess.check_output(['git', *args])
 
 
-def admit(event, candidate, attempt, *, approved_parent=PARENT):
+def admit(event, candidate, attempt, *, approved_parent=PARENT, approved_tree=None):
     require(attempt == '1', 'controls are first-attempt only')
     require(re.fullmatch('[0-9a-f]{40}', candidate) and candidate == event['pull_request']['head']['sha']
             and candidate == git('rev-parse', 'HEAD').decode().strip(), 'candidate != checked-out PR head')
-    # cat-file reads real parent headers even with actions/checkout's default fetch-depth: 1.
+    # cat-file reads the checked-out commit header; the workflow fetches the
+    # approved parent at depth 2 so its exact tree can also be checked.
     headers = git('cat-file', 'commit', 'HEAD').split(b'\n\n', 1)[0].splitlines()
     parents = [line[7:].decode() for line in headers if line.startswith(b'parent ')]
     require(parents == [approved_parent] and event.get('before') == approved_parent,
             'not the one approved direct-parent transition')
+    if approved_tree is not None:
+        require(git('rev-parse', approved_parent + '^{tree}').decode().strip() == approved_tree,
+                'approved parent tree mismatch')
     require('after' not in event or event['after'] == candidate, 'sync after != candidate')
 
 
 def check_jobs(mode, elected, results):
-    require(mode in (REQUIRED, PAIR, NEXT, R16, R17, OUTSIDE) and elected == mode, 'host election missing or disagrees with event')
+    require(mode in (REQUIRED, PAIR, NEXT, R16, R17, R18, OUTSIDE) and elected == mode, 'host election missing or disagrees with event')
     for k in ('HOST', 'BUILD', 'DEVICE'):
         require(results[k] == 'success', f'{k}: {results[k]}')
     expected = 'success' if mode == REQUIRED else 'skipped'
@@ -97,18 +109,20 @@ def main(command):
     event = json.loads(Path(env['GITHUB_EVENT_PATH']).read_bytes())
     mode = scope(env['GITHUB_EVENT_NAME'], env['GITHUB_REPOSITORY'], event)
     if command == 'plan':
-        if mode in (REQUIRED, PAIR, NEXT, R16, R17):
-            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R23_HEAD, R17: R26_HEAD}[mode]
-            admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
+        if mode in (REQUIRED, PAIR, NEXT, R16, R17, R18):
+            approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R23_HEAD, R17: R26_HEAD, R18: R18_PARENT}[mode]
+            admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved,
+                  approved_tree=R18_TREE if mode == R18 else None)
         with open(env['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             print('control_mode=' + mode, file=f)
         print('API26 A/B election:', mode)
         return
     require(command in ('jobs', 'evidence'), 'unknown gate command')
     check_jobs(mode, env['ELECTED'], env)
-    if mode in (REQUIRED, PAIR, NEXT, R16, R17):
-        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R23_HEAD, R17: R26_HEAD}[mode]
-        admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved)
+    if mode in (REQUIRED, PAIR, NEXT, R16, R17, R18):
+        approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R23_HEAD, R17: R26_HEAD, R18: R18_PARENT}[mode]
+        admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved,
+                  approved_tree=R18_TREE if mode == R18 else None)
     if command == 'jobs':
         msg = ' '.join(k + '=' + env[k] for k in ('HOST', 'BUILD', 'DEVICE', 'CONTROL', 'COMPARISON'))
     elif mode == REQUIRED:

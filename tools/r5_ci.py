@@ -208,6 +208,12 @@ def validate_host(v,x):
     need(v['jvm']=='R5_JVM draft_readback sibling_isolation stale_base explicit_selection private_only PASS','JVM proof absent')
 
 def report():
+    # The original report entry point remains in the graph for legacy modes.
+    # R18 uses the standalone file-backed report below and must not execute old
+    # business replay or diagnostics.
+    if os.environ.get('ELECTED') == 'r18-cross-business-day':
+        print('R18 legacy report skipped; standalone report owns acceptance')
+        return
     m=pair();x=m['identity'];digest=os.environ['MANIFEST'];mode=trusted_mode(os.environ.get('ELECTED', 'required'));host=load(Path('results/host/host.json'));validate_host(host,x)
     for api in (26,34):
         f=Path('results')/f'device-{api}';r=load(f/'lane.json');validate_lane(r,api,m,digest,mode)
@@ -234,4 +240,57 @@ def report():
     print(s)
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:print(s,file=f)
 
-if __name__=='__main__':{'seal':seal,'device':device,'host':host,'report':report}[sys.argv[1]]()
+
+def r18_device():
+    """Run only the standalone R18 collect CLI: no R5 business phases."""
+    from r18_device_adapter import cli_collect
+    pair_dir = Path(os.environ.get("R18_PAIR_DIR", "r5-pair"))
+    identity_file = os.environ.get("R18_EXECUTION_IDENTITY_FILE")
+    if identity_file:
+        identity = load(Path(identity_file))
+    else:
+        pair = load(pair_dir / "pair.json")
+        # The Actions pull-request default ref is a merge ref.  R18 proves
+        # the bytes checked out by this job, so use HEAD/CANDIDATE instead.
+        checked_out = git("HEAD")
+        need(checked_out == os.environ.get("CANDIDATE", checked_out),
+             "R18 checkout is not the requested PR head")
+        identity = {
+            "source_sha": checked_out,
+            "tree": git("HEAD^{tree}"),
+            "run_id": os.environ["GITHUB_RUN_ID"],
+            "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+            "pair_manifest_sha256": h(pair_dir / "pair.json"),
+        }
+    root = Path(os.environ.get("R18_LANE_ROOT", "r18-evidence"))
+    # Keep the real device entry and the documented standalone CLI on the
+    # same path; the identity file is host metadata, not device evidence.
+    if not identity_file:
+        identity_path = Path("r18-execution-identity.json")
+        store(identity_path, identity)
+    else:
+        identity_path = Path(identity_file)
+    rc = cli_collect([
+        "--root", str(root), "--pair-dir", str(pair_dir),
+        "--execution-identity", str(identity_path),
+        "--api", os.environ["TEST_API"],
+        "--serial", os.environ.get("ADB_SERIAL", "emulator-5554"),
+        "--runner-scope-id", os.environ["RUNNER_SCOPE_ID"],
+        *( ["--wait"] if os.environ.get("R18_WAIT", "0") == "1" else []),
+    ])
+    need(rc == 0, "R18 lane did not pass")
+
+
+def r18_report():
+    """Run only the independent R18 report over two lane directories."""
+    from r18_cross_day_host import replay_campaign_artifacts
+    campaign = load(Path(os.environ["R18_CAMPAIGN_FILE"]))
+    roots = [Path(os.environ["R18_LANE_26"]), Path(os.environ["R18_LANE_34"])]
+    result = replay_campaign_artifacts(campaign, roots)
+    output = Path(os.environ.get("R18_REPORT_FILE", "r18-report.json"))
+    store(output, result)
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    need(result.get("status") == "PASS", "R18 report did not pass")
+
+
+if __name__=='__main__':{'seal':seal,'device':device,'host':host,'report':report,'r18-device':r18_device,'r18-report':r18_report}[sys.argv[1]]()

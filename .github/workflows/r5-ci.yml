@@ -27,11 +27,25 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: &source
           ref: ${{ env.CANDIDATE }}
+          fetch-depth: 2
           persist-credentials: false
       - id: plan
         name: Admit the one approved control transition before allocating either emulator
         run: python3 tools/r5_control_gate.py plan
+      - name: R18 host preflight without legacy business phases
+        if: steps.plan.outputs.control_mode == 'r18-cross-business-day'
+        run: |
+          set -euo pipefail
+          mkdir -p r5-evidence
+          PYTHONPATH=tools python3 tools/r18_device_adapter.py selftest >r5-evidence/r18-adapter-preflight.out
+          PYTHONPATH=tools python3 tests/test_r18_cross_day_host.py >r5-evidence/r18-host-contract.out
+          PYTHONPATH=tools python3 tests/test_r18_device_adapter.py >r5-evidence/r18-adapter-host.out
+          PYTHONPATH=tools python3 tests/test_r18_pair_and_replay.py >r5-evidence/r18-pair-host.out
+          PYTHONPATH=tools python3 tests/test_r18_end_to_end_host.py >r5-evidence/r18-e2e-host.out
+          PYTHONPATH=tools python3 tests/test_r18_pr_wiring.py >r5-evidence/r18-wiring.out
+
       - name: SQLite, two JVMs and evidence refusal controls
+        if: steps.plan.outputs.control_mode != 'r18-cross-business-day'
         run: |
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
@@ -67,6 +81,8 @@ jobs:
     timeout-minutes: 40
     outputs:
       manifest: ${{ steps.pair.outputs.manifest }}
+    env:
+      R5_MODE: ${{ needs.host.outputs.control_mode }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: *source
@@ -81,6 +97,8 @@ jobs:
           echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $RUNNER_TEMP/g.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/g.zip" -d "$RUNNER_TEMP"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          # prepare only emits the test ReceiverActivity/manifest inputs;
+          # R18 still does not run the legacy device business test.
           python3 tools/r5_photo_device.py prepare >r5-evidence/photo-test-inputs.json
           args=("$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --no-build-cache --console=plain assembleDebug assembleDebugAndroidTest lintDebug)
           printf '%q ' "${args[@]}" >r5-evidence/gradle.argv
@@ -115,6 +133,8 @@ jobs:
       TEST_API: ${{ matrix.api }}
       MANIFEST: ${{ needs.build.outputs.manifest }}
       R5_MODE: ${{ needs.host.outputs.control_mode }}
+      R18_WAIT: '1'
+      RUNNER_SCOPE_ID: r18-${{ github.run_id }}-${{ github.run_attempt }}-api${{ matrix.api }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: *source
@@ -125,8 +145,14 @@ jobs:
       - name: Prepare fresh emulator with KVM
         run: |
           set -euo pipefail
-          mkdir r5-evidence
-          echo 'Starting a disposable preview lane' >r5-evidence/start.txt
+          if [ "$R5_MODE" = 'r18-cross-business-day' ]; then
+            # collect_lane creates r18-evidence with exist_ok=False so a
+            # rerun cannot silently append to an old lane.
+            echo 'Starting one disposable R18 lane' >r18-start.txt
+          else
+            mkdir -p r5-evidence
+            echo 'Starting a disposable preview lane' >r5-evidence/start.txt
+          fi
           sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a
         with:
@@ -136,12 +162,24 @@ jobs:
           emulator-port: 5554
           emulator-boot-timeout: 300
           disable-animations: false
-          script: python3 tools/r5_ci.py device
+          script: |
+            if [ "$R5_MODE" = 'r18-cross-business-day' ]; then
+              python3 tools/r5_ci.py r18-device
+            else
+              python3 tools/r5_ci.py device
+            fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: ${{ always() && needs.host.outputs.control_mode != 'r18-cross-business-day' }}
         with:
           name: device-${{ matrix.api }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: r5-evidence/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && needs.host.outputs.control_mode == 'r18-cross-business-day' }}
+        with:
+          name: device-${{ matrix.api }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r18-evidence/
           if-no-files-found: error
           retention-days: 14
   import-control:
@@ -249,22 +287,63 @@ jobs:
           name: host-${{ github.run_id }}-${{ github.run_attempt }}
           path: results/host/
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: always()
+        if: ${{ always() && env.ELECTED != 'r18-cross-business-day' }}
         with:
           name: device-26-${{ github.run_id }}-${{ github.run_attempt }}
           path: results/device-26/
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: always()
+        if: ${{ always() && env.ELECTED != 'r18-cross-business-day' }}
         with:
           name: device-34-${{ github.run_id }}-${{ github.run_attempt }}
           path: results/device-34/
       - name: Replay both raw logs and pulled databases independently
         run: python3 tools/r5_ci.py report
       - name: Collect R15 diagnostics without weakening acceptance
-        if: always()
+        if: ${{ always() && env.ELECTED != 'r18-cross-business-day' }}
         continue-on-error: true
         run: |
           python3 tools/r15_diagnostic.py || true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: ${{ env.ELECTED == 'r18-cross-business-day' }}
+        with:
+          name: device-26-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r18-lanes/api26/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: ${{ env.ELECTED == 'r18-cross-business-day' }}
+        with:
+          name: device-34-${{ github.run_id }}-${{ github.run_attempt }}
+          path: r18-lanes/api34/
+      - name: Build and independently replay the one R18 campaign
+        if: env.ELECTED == 'r18-cross-business-day'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          pair=json.loads(Path('r5-pair/pair.json').read_text())
+          lanes=[json.loads(Path('r18-lanes/api26/lane.json').read_text()),
+                 json.loads(Path('r18-lanes/api34/lane.json').read_text())]
+          campaign={'scope':'R18_CROSS_BUSINESS_DAY_DRAFT',
+                    'build_identity':pair['identity'],
+                    'execution_identity':lanes[0]['execution_identity'],
+                    'pair':pair, 'campaign_attempt':1, 'lanes':lanes}
+          if any(lane['execution_identity'] != campaign['execution_identity'] for lane in lanes):
+              raise SystemExit('R18 lane execution identities differ')
+          Path('r18-campaign.json').write_text(json.dumps(campaign,ensure_ascii=False,sort_keys=True,indent=2)+'\n')
+          PY
+          PYTHONPATH=tools python3 tools/r18_cross_day_host.py report \
+            --campaign r18-campaign.json --lane-26 r18-lanes/api26 \
+            --lane-34 r18-lanes/api34 --output r18-report.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && env.ELECTED == 'r18-cross-business-day' }}
+        with:
+          name: r18-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            r18-campaign.json
+            r18-report.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         if: ${{ env.ELECTED == 'required' }}
         with:

@@ -48,14 +48,18 @@ def event(head, parent):
 
 
 def jobs_cases(e):
-    yes('exact target required', g.scope('pull_request', g.REPO, e) == g.REQUIRED)
+    # This fixture exercises the legacy REQUIRED route with its explicit
+    # approved parent; unknown parents now fail closed instead of inheriting it.
+    required = copy.deepcopy(e)
+    required['before'] = g.PARENT
+    yes('exact target required', g.scope('pull_request', g.REPO, required) == g.REQUIRED)
     for key, mutate in [
         ('fork', lambda x: x['pull_request']['head']['repo'].update(full_name='elsewhere/demo')),
         ('other PR', lambda x: (x.update(number=9), x['pull_request'].update(number=9))),
         ('other branch', lambda x: x['pull_request']['head'].update(ref='not-this-branch')),
         ('other base', lambda x: x['pull_request']['base'].update(ref='other')),
         ('not synchronize', lambda x: x.update(action='opened'))]:
-        z = copy.deepcopy(e); mutate(z)
+        z = copy.deepcopy(required); mutate(z)
         yes(key + ' outside', z != e and g.scope('pull_request', g.REPO, z) == g.OUTSIDE)
     for name in ('push', 'workflow_dispatch', 'schedule'):
         yes(name + ' outside', g.scope(name, g.REPO, {}) == g.OUTSIDE)
@@ -70,7 +74,7 @@ def jobs_cases(e):
             no(role + '/' + (bad or 'missing'), lambda: g.check_jobs(g.REQUIRED, g.REQUIRED, {**OK, role: bad}), role + ':')
     g.check_jobs(g.REQUIRED, g.REQUIRED, OK); g.check_jobs(g.OUTSIDE, g.OUTSIDE, OFF)
     yes('two explicitly skipped controls only outside scope', True)
-    pair=copy.deepcopy(e);pair['before']=g.PAIR_PARENT
+    pair=copy.deepcopy(required);pair['before']=g.PAIR_PARENT
     yes('new daily child requires the 2-device-only route',g.scope('pull_request',g.REPO,pair)==g.PAIR)
     g.check_jobs(g.PAIR,g.PAIR,OFF)
     no('pair cannot claim original control success',lambda:g.check_jobs(g.PAIR,g.PAIR,OK),'expected skipped')

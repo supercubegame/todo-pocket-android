@@ -17,12 +17,11 @@ R15_HEAD = '2374be193ab597c9ad50c02314a2ac260711eb24'
 R23_HEAD = '5eb648d1d5c63ece2f27080404c79ed3594579f5'
 R26_HEAD = '2b02334d8203f38986722915ddc68ecdcd04b681'
 R26_TREE = 'ee3fce69f9fd55e1b03d30b69aea753e18d8ad66'
-# R18 is a one-shot #8 synchronize child of the exact #27 candidate.  The
-# tree is retained as provenance for the pair; the event gate itself relies on
-# the immutable direct-parent SHA because a PR head commit necessarily has a
-# different tree after this patch is applied.
-R18_PARENT = '0b64adf8c7f2b2c1eacbc423cbc0fda4cadb2219'
-R18_TREE = 'e60c8f642ce1031ec2444b315a4c1f676d4c1e26'
+# R18 is a one-shot #8 synchronize child of the exact published #28 parent.
+# Both values are immutable review scope: the event must name this parent and
+# the checked-out parent object must resolve to this tree before any job runs.
+R18_PARENT = 'fa0a01c39fd2aacca8d82adc60efae7a3ec30af1'
+R18_TREE = 'ac1ab6879675e80f1cc82494c03dc05ef4a0c796'
 REQUIRED, OUTSIDE, PAIR, NEXT, R16, R17, R18 = 'required', 'outside', 'daily-pair', 'r15-counterexamples', 'r16-text-cancel', 'r17-discard-confirm', 'r18-cross-business-day'
 
 
@@ -56,8 +55,12 @@ def scope(event_name, repository, event):
         return NEXT
     if before == R14_HEAD:
         return OUTSIDE
-    # Preserve the already-approved R14 transition exactly.
-    return PAIR if before == PAIR_PARENT else REQUIRED
+    # Preserve only already-approved transitions. An unknown qualifying parent
+    # stays on the established REQUIRED admission path so `plan` calls admit()
+    # and fails before build/device allocation. Explicit R14 remains OUTSIDE.
+    if before == PAIR_PARENT:
+        return PAIR
+    return REQUIRED
 
 
 def git(*args):
@@ -118,11 +121,13 @@ def main(command):
         print('API26 A/B election:', mode)
         return
     require(command in ('jobs', 'evidence'), 'unknown gate command')
-    check_jobs(mode, env['ELECTED'], env)
+    # Re-admit the exact transition before checking any required-job result;
+    # report/evidence cannot bind statuses from another head or tree.
     if mode in (REQUIRED, PAIR, NEXT, R16, R17, R18):
         approved = {REQUIRED: PARENT, PAIR: PAIR_PARENT, NEXT: R15_HEAD, R16: R23_HEAD, R17: R26_HEAD, R18: R18_PARENT}[mode]
         admit(event, env['CANDIDATE'], env['GITHUB_RUN_ATTEMPT'], approved_parent=approved,
                   approved_tree=R18_TREE if mode == R18 else None)
+    check_jobs(mode, env['ELECTED'], env)
     if command == 'jobs':
         msg = ' '.join(k + '=' + env[k] for k in ('HOST', 'BUILD', 'DEVICE', 'CONTROL', 'COMPARISON'))
     elif mode == REQUIRED:

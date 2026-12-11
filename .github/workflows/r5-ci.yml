@@ -133,6 +133,9 @@ jobs:
       TEST_API: ${{ matrix.api }}
       MANIFEST: ${{ needs.build.outputs.manifest }}
       R5_MODE: ${{ needs.host.outputs.control_mode }}
+      # Keep the pinned emulator action's script to one shell invocation.  The
+      # only alternate route is the already-admitted R18 route.
+      R5_DEVICE_ROUTE: ${{ needs.host.outputs.control_mode == 'r18-cross-business-day' && 'r18-device' || 'device' }}
       R18_WAIT: '1'
       RUNNER_SCOPE_ID: r18-${{ github.run_id }}-${{ github.run_attempt }}-api${{ matrix.api }}
     steps:
@@ -162,12 +165,7 @@ jobs:
           emulator-port: 5554
           emulator-boot-timeout: 300
           disable-animations: false
-          script: |
-            if [ "$R5_MODE" = 'r18-cross-business-day' ]; then
-              python3 tools/r5_ci.py r18-device
-            else
-              python3 tools/r5_ci.py device
-            fi
+          script: python3 tools/r5_ci.py "$R5_DEVICE_ROUTE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && needs.host.outputs.control_mode != 'r18-cross-business-day' }}
         with:

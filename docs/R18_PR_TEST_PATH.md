@@ -1,8 +1,12 @@
-# R18 PR test path — exact #27-tree candidate
+# R18 PR test path — exact #28-parent future-window candidate
 
-This is a single candidate patch intended to apply to source tree
-`e60c8f642ce1031ec2444b315a4c1f676d4c1e26` (R5 #27 pair provenance below).
-It adds no permanent cron and has not pushed, scheduled, or triggered CI.
+This is a complete local **REVIEW ONLY** candidate patch for a possible
+future window. Its exact published #28 parent is commit
+`fa0a01c39fd2aacca8d82adc60efae7a3ec30af1` with tree
+`ac1ab6879675e80f1cc82494c03dc05ef4a0c796`. It adds no permanent cron and has
+not pushed, scheduled, or triggered CI. The actual parent object is unavailable
+locally; positive admission uses a temporary parent-header fixture and is
+labelled as such. Published #28 source/results are untouched.
 
 ## Files in this candidate
 
@@ -55,6 +59,27 @@ pair and uses a distinct runner-scope ID. Each lane performs one install and
 one installed-byte readback per pair member through `collect_lane`; no retry or
 second installation is permitted. The pair build SHA/tree/**run** must equal
 the execution identity, so the old #27 pair cannot be relabeled as another run.
+
+## Admission and historical boundary
+
+The gate admits only `pull_request/synchronize` PR #8 from the in-repository
+`feat/v13-r5-gate` head, with `before` exactly the published parent commit and
+with the checked-out parent tree exactly the published tree. An unknown
+qualifying parent follows the established REQUIRED admission path and is
+refused by `plan` before it can write a mode or allocate build/device jobs;
+unrelated repositories/events remain OUTSIDE, including the legitimate R14
+transition. Manual dispatch and run attempts greater than 1 are rejected by the
+gate.
+Host admission is repeated by the required report job before job-result checks,
+so the R18 HOST/BUILD/DEVICE success and CONTROL/COMPARISON skipped contract is
+bound to the same parent. The candidate keeps one build and the existing
+fail-fast-false API26/API34 matrix.
+
+The prior #28 failed result is historical and is not relabelled. The #27 pair
+records in this document are retained only as historical fixture/provenance;
+no local fixture is claimed as #28 device acceptance. A future #69/#70/#71
+six-lane retry would need a separately reviewed rebase if PR #28 advances; this
+candidate deliberately leaves that batch unchanged.
 
 ## CLI surface
 

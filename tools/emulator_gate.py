@@ -3824,8 +3824,14 @@ public class VerifyNotePng {
             if choose and (name==_PIXEL_OVER or (name==_PIXEL_NEXT and _after_bound_pixel(image_fixture_navigation))):
                 return select_bound_pixel(name,nodes,act,stage_sha,digest,image_fixture_navigation,PKG,API,SERIAL,os.environ.get('GITHUB_ACTIONS')=='true')
             return select_ci_image(name,choose,nodes,act,stage_sha,digest,image_fixture_navigation,PKG,API,SERIAL,os.environ.get('GITHUB_ACTIONS')=='true')
-        def pick_image(name=None,broken26=None):
-            tap('加入图片'); tap('从文件选择')
+        def pick_image(name=None,broken26=None,*,private_copy=False):
+            tap('加入图片')
+            toggle={'class':'android.widget.CheckBox','text':'允许这张文件图片用于分享','package':PKG,'enabled':'true'}
+            opt=find(**toggle,checked='false')  # a fresh dialog never borrows the last decision
+            # These legacy synthetic fixtures deliberately exercise the previously public-image path.
+            if not private_copy and name in ('pocket-selected.png','pocket-first.jpg','pocket-pixel-limit.png','pocket-derive-valid.png','pocket-derive-source.jpg'):
+                tap_node(opt);find(**toggle,checked='true')
+            tap('从文件选择')
             if name is not None:
                 if broken26 is not None:
                     assert name==_B26_NAME
@@ -3976,10 +3982,11 @@ public class ImageImportFixture {
         ok(desc('note-image-'+new_blocks[0][1]).get('class')=='android.widget.ImageView','JPEG-first note displays a real ImageView after external source deletion and process restart')
         shot('12-jpeg-first-note.png');stop()
         ok(state_read('first-image-restart.db')==first_saved and private_bytes(jpeg_id)==jpeg,'JPEG-first restart preserves every database table and exact private JPEG bytes')
-        first_screen();pick_image('pocket-pixel-limit.png');ready();stop()
+        # The earlier JPEG was explicitly opted in. This separate PNG must be private on its first write.
+        first_screen();pick_image('pocket-pixel-limit.png',private_copy=True);ready();stop()
         limit_saved=state_read('pixel-limit-saved.db');limit_id=hashlib.sha256(edge_ok).hexdigest()
         limit_blocks=[row for row in limit_saved['blocks'] if row not in first_saved['blocks']]
-        ok(len(limit_blocks)==1 and limit_blocks[0][0]==first_note and limit_blocks[0][2:]==(1,'IMAGE','',limit_id,'',0,None) and all(row in limit_saved['blocks'] for row in first_saved['blocks']),'exactly 20000000 pixels is accepted inclusively as one appended ordered image block')
+        ok(len(limit_blocks)==1 and limit_blocks[0][0]==first_note and limit_blocks[0][2:]==(1,'IMAGE','',limit_id,'',1,None) and all(row in limit_saved['blocks'] for row in first_saved['blocks']),'exactly 20000000 pixels is accepted inclusively as one appended ordered image block')
         ok([row for row in limit_saved['media'] if row not in first_saved['media']]==[(limit_id,'image/png',len(edge_ok))] and all(row in limit_saved['media'] for row in first_saved['media']) and private_bytes(limit_id)==edge_ok,'pixel-limit image keeps exact private original and matching media registry')
         ok(all(limit_saved[t]==first_saved[t] for t in TABLES if t not in ('revision','blocks','media')),'pixel-limit import preserves note identity and unrelated complete tables')
         shell('rm','/sdcard/Download/pocket-pixel-limit.png');first_screen();swipe_up()

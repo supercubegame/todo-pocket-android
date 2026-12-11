@@ -67,12 +67,16 @@ final class NoteImageImport {
         synchronized(db){selection(db,db.getReadableDatabase(),owner,note,shown);}
     }
     static void append(AppDatabase db,long owner,String title,String note,List<NoteDocument.Block> shown,String assetId,String mime,long size)throws Problem{
+        append(db,owner,title,note,shown,assetId,mime,size,false);
+    }
+    /** Eligibility belongs to the block, not to the shared media digest. Never insert public and fix it later. */
+    static void append(AppDatabase db,long owner,String title,String note,List<NoteDocument.Block> shown,String assetId,String mime,long size,boolean allowShare)throws Problem{
         synchronized(db){SQLiteDatabase sql=db.getWritableDatabase();if(sql.inTransaction())throw new Problem(Reason.WRITE);
             sql.beginTransaction();try{
                 selection(db,sql,owner,note,shown);
                 String target=note;if(target==null){target=UUID.randomUUID().toString();db.createNote(target,owner,title);}
                 db.registerMedia(assetId,mime,size);
-                List<NoteDocument.Block> next=new ArrayList<>(shown);next.add(NoteDocument.Block.image(UUID.randomUUID().toString(),assetId,"",false));
+                List<NoteDocument.Block> next=new ArrayList<>(shown);next.add(NoteDocument.Block.image(UUID.randomUUID().toString(),assetId,"",!allowShare));
                 db.saveNote(target,next);sql.setTransactionSuccessful();
             }finally{sql.endTransaction();}
         }

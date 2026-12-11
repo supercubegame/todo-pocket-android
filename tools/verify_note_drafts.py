@@ -258,7 +258,8 @@ SESSION_STUBS = r'''
 package android.database;
 public class Cursor implements AutoCloseable {
  private final boolean found; private final long owner;
- public Cursor(boolean f,long o){found=f;owner=o;}
+ public String title;public Cursor(boolean f,long o){found=f;owner=o;}
+ public String getString(int i){return title;}
  public boolean moveToFirst(){return found;}
  public long getLong(int i){return owner;}
  public void close(){}
@@ -277,6 +278,9 @@ public class SQLiteDatabase {
  public void endTransaction(){boolean committed=success;tx=false;if(!success)app.rollback();
   if(committed&&app.wrote){app.wrote=false;Runnable r=app.afterCommit;app.afterCommit=null;if(r!=null)r.run();}}
  public Cursor rawQuery(String sql,String[] args){
+  if(sql.startsWith("SELECT n.title FROM notes n JOIN activities a")){
+   Cursor result=new Cursor(args[0].equals("note")&&args[1].equals("1")&&!app.field&&!app.archived,1);result.title=app.title;return result;
+  }
   if(!sql.equals("SELECT activity_id FROM notes WHERE id=?"))throw new AssertionError("unexpected query "+sql);
   return new Cursor("note".equals(args[0]),1);
  }
@@ -287,11 +291,11 @@ import java.util.*;
 public class AppDatabase {
  public final android.database.sqlite.SQLiteDatabase sql=new android.database.sqlite.SQLiteDatabase(this);
  public List<NoteDocument.Block> blocks=new ArrayList<>(Arrays.asList(NoteDocument.Block.text("block","original",true)));
- public long revision;public int writes;public boolean failSave,wrote,guardInside,saveInside;
+ public String title="同名"; public boolean field,archived; public long revision;public int writes;public boolean failSave,wrote,guardInside,saveInside;
  public Runnable afterCommit;private List<NoteDocument.Block> prior;private long oldRevision;private int oldWrites;
  public android.database.sqlite.SQLiteDatabase getWritableDatabase(){return sql;}
  public List<NoteDocument.Block> noteBlocks(String id){return new ArrayList<>(blocks);}
- public byte[] exportState(){guardInside|=sql.tx;String s=revision+"";
+ public byte[] exportState(){guardInside|=sql.tx;String s=revision+"|"+title+"|"+field+"|"+archived;
   for(NoteDocument.Block b:blocks)s+="|"+b.id+"|"+b.text+"|"+b.privateContent;
   return s.getBytes(java.nio.charset.StandardCharsets.UTF_8);}
  public void saveNote(String id,List<NoteDocument.Block> b){if(!sql.tx)throw new AssertionError("save outside transaction");
@@ -395,6 +399,27 @@ public class SessionContract {
   ok(adding.commit("new block"),"new_block_commit");
   ok(db.blocks.size()==2&&db.blocks.get(0).text.equals("moved")&&db.blocks.get(1).text.equals("new block"),"append_preserves_existing");
   ok(db.guardInside&&db.saveInside,"comparison_and_save_model_transaction");
+  // An unrelated business revision after closing the editor must not strand a saved ordinary-text draft.
+  NoteEditorScreen.TextDraftSession day1=new NoteEditorScreen.TextDraftSession(db,store,1,"note","block",db.noteBlocks("note"));
+  day1.saveDraft("半篇\n🍊");day1.close();db.revision++;
+  NoteEditorScreen.TextDraftSession day2=new NoteEditorScreen.TextDraftSession(db,store,1,"note","block",db.noteBlocks("note"));
+  byte[] day2Before=db.exportState();
+  ok(day2.recover().equals("半篇\n🍊")&&Arrays.equals(day2Before,db.exportState()),"unrelated_change_resume_readonly");
+  ok(day2.commit("半篇\n🍊续写")&&db.blocks.get(0).text.equals("半篇\n🍊续写")&&db.blocks.get(0).privateContent&&db.blocks.get(1).text.equals("new block"),"resume_commit_keeps_sibling_and_privacy");
+  NoteDraftStore.Slot targetSlot=new NoteDraftStore.Slot(1,"note","block");
+  NoteEditorScreen.TextDraftSession prior=new NoteEditorScreen.TextDraftSession(db,store,1,"note","block",db.noteBlocks("note"));
+  prior.saveDraft("only mine");prior.close();NoteDraftStore.Record sealed=store.read(targetSlot);
+  db.title="改过名"; reject(()->new NoteEditorScreen.TextDraftSession(db,store,1,"note","block",db.noteBlocks("note")).recover(),"renamed_note_refused");db.title="同名";
+  db.field=true;reject(()->new NoteEditorScreen.TextDraftSession(db,store,1,"note","block",db.noteBlocks("note")).recover(),"field_reassignment_refused");db.field=false;
+  db.archived=true;reject(()->new NoteEditorScreen.TextDraftSession(db,store,1,"note","block",db.noteBlocks("note")).recover(),"archived_owner_refused");db.archived=false;
+  NoteDocument.Block originalBlock=db.blocks.get(0);db.blocks.set(0,NoteDocument.Block.text("block",originalBlock.text,!originalBlock.privateContent));
+  reject(()->new NoteEditorScreen.TextDraftSession(db,store,1,"note","block",db.noteBlocks("note")).recover(),"target_privacy_changed_refused");db.blocks.set(0,originalBlock);
+  ok(store.read(targetSlot).token.equals(sealed.token)&&store.read(targetSlot).text.equals("only mine"),"all_refusals_retain_exact_draft");
+  String legacyBase=MediaRepository.digest(db.exportState());store.save(targetSlot,sealed.token,legacyBase,"legacy");
+  ok(new NoteEditorScreen.TextDraftSession(db,store,1,"note","block",db.noteBlocks("note")).recover().equals("legacy"),"legacy_exact_state_recovery");
+  db.revision++;reject(()->new NoteEditorScreen.TextDraftSession(db,store,1,"note","block",db.noteBlocks("note")).recover(),"legacy_unrelated_change_still_refused");
+  NoteEditorScreen.TextDraftSession emptySlot=new NoteEditorScreen.TextDraftSession(db,store,1,"note",null,db.noteBlocks("note"));emptySlot.saveDraft("append");emptySlot.close();
+  db.revision++;reject(()->new NoteEditorScreen.TextDraftSession(db,store,1,"note",null,db.noteBlocks("note")).recover(),"new_block_preserves_old_guard");
   System.out.println("SESSION_RESULT "+checks+" PASS");
  }
 }
@@ -410,7 +435,7 @@ stale_draft_retained draft_cas_save draft_cas_discard draft_cas_recover newer_dr
 late_failure late_failure_model_rollback late_failure_keeps_draft cleanup_conflict_reported
 cleanup_failure_not_db_failure cleanup_keeps_newer_draft stale_shown_blocks wrong_owner
 missing_note missing_block outer_transaction new_block_commit append_preserves_existing
-comparison_and_save_model_transaction""".split()
+comparison_and_save_model_transaction unrelated_change_resume_readonly resume_commit_keeps_sibling_and_privacy renamed_note_refused field_reassignment_refused archived_owner_refused target_privacy_changed_refused all_refusals_retain_exact_draft legacy_exact_state_recovery legacy_unrelated_change_still_refused new_block_preserves_old_guard""".split()
 
 SESSION_EXTRACT = r'''
 import java.nio.file.*;
@@ -481,10 +506,13 @@ def session_selftest():
         labels = [line.removeprefix("SESSION_PASS ") for line in run.stdout.splitlines()
                   if line.startswith("SESSION_PASS ")]
         assert run.returncode == 0 and labels == SESSION_LABELS, (run.stdout, run.stderr)
-        assert run.stdout.splitlines()[-1] == "SESSION_RESULT 37 PASS"
+        assert run.stdout.splitlines()[-1] == "SESSION_RESULT 47 PASS"
         mutations = (
             ("if(!base.equals(MediaRepository.digest(app.exportState())))", "if(false)", "canonical_stale_commit"),
             ("if(!record.token.equals(store.read(slot).token))", "if(false)", "draft_cas_recover"),
+            ("out.writeBoolean(target.privateContent);", "", "target_privacy_changed_refused"),
+            ("anchorString(out,c.getString(0));", "", "renamed_note_refused"),
+            ("record.requireBase(base.equals(record.base)?base:persistedBase);", "record.requireBase(record.base);", "stored_base_stale"),
             ("if(!sameBlocks(blocks,shown))", "if(false)", "stale_shown_blocks"),
             ("if(!c.moveToFirst()||c.getLong(0)!=owner)", "if(!c.moveToFirst())", "wrong_owner"),
         )

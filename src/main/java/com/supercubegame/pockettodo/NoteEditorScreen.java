@@ -719,20 +719,25 @@ public final class NoteEditorScreen {
         android.graphics.BitmapFactory.Options checked=bounds(staged);android.graphics.Bitmap probe=rawPreview(staged,checked);
         probe.recycle();return checked.outMimeType;
     }
-    private void importImage(State s,android.net.Uri uri){
+    private void importImage(State s,android.net.Uri uri,boolean allowShare){
         if(uri==null){host.message("已取消选图，没有改变笔记",false);return;}
         final java.util.concurrent.atomic.AtomicReference<Throwable> failure=new java.util.concurrent.atomic.AtomicReference<>();
         host.work(()->{try{
             NoteImageImport.preflight(host.db,activityId,s.noteId,s.blocks);
             NoteImageImport.Stored file=NoteImageImport.stage(host.activity.getCacheDir().toPath(),()->host.activity.getContentResolver().openInputStream(uri),NoteEditorScreen::checkedImageMime,s.media,IMAGE_BYTES);
             String assetId=file.id,mime=file.mime;long size=file.size;
-            NoteImageImport.append(host.db,activityId,title,s.noteId,s.blocks,assetId,mime,size);return true;
+            NoteImageImport.append(host.db,activityId,title,s.noteId,s.blocks,assetId,mime,size,allowShare);return true;
         }catch(IOException|RuntimeException e){failure.set(e);throw e;}},ignored->load(),()->host.message(NoteImageImport.feedback(failure.get()),true));
     }
-    /** Original retained privately; backups include it and any metadata. No share path yet. */
+    /** One choice per picked file. Capture it before opening SAF, never from a previous pick. */
     private void addImage(State s){
-        AlertDialog pick=new AlertDialog.Builder(host.activity).setTitle("加入图片").setMessage("选择 PNG/JPEG，最大 8 MiB、2000 万像素、单边 16384。本机保留原图和元数据，完整备份也会包含。JPEG 按可确认的方向显示、裁剪和分享；方向不明时不猜测。不调用相机。")
-            .setNegativeButton("取消",null).setNeutralButton("从文件选择",(dialog,which)->((MainActivity)host.activity).chooseNoteImage(uri->importImage(s,uri)))
+        final CheckBox share=new CheckBox(host.activity);
+        share.setText("允许这张文件图片用于分享");share.setChecked(false);share.setMinHeight(host.dp(48));
+        AlertDialog pick=new AlertDialog.Builder(host.activity).setTitle("加入图片").setMessage("小票默认不参与分享。要分享规则图，可勾选下方选项；不会自动发送。完整备份仍包含原图和元数据，私密不是加密。\n支持 PNG/JPEG，最大 8 MiB、2000 万像素、单边 16384。方向不明时不裁剪或分享。「加入合成图」只生成可分享的示例。")
+            .setView(share).setNegativeButton("取消",null).setNeutralButton("从文件选择",(dialog,which)->{
+                final boolean allowShare=share.isChecked();
+                ((MainActivity)host.activity).chooseNoteImage(uri->importImage(s,uri,allowShare));
+            })
             .setPositiveButton("加入合成图",null).create();
         pick.setOnShowListener(unused->pick.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             pick.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
@@ -744,7 +749,7 @@ public final class NoteEditorScreen {
                     if(!image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out))throw new NoteImageImport.Problem(NoteImageImport.Reason.GENERATED);bytes=out.toByteArray();
                 }finally{image.recycle();}
                 String assetId;try{assetId=s.media.copy(new java.io.ByteArrayInputStream(bytes));}catch(IOException|SecurityException e){throw new NoteImageImport.Problem(NoteImageImport.Reason.STORE,e);}
-                NoteImageImport.append(host.db,activityId,title,s.noteId,s.blocks,assetId,"image/png",bytes.length);return true;
+                NoteImageImport.append(host.db,activityId,title,s.noteId,s.blocks,assetId,"image/png",bytes.length,true);return true;
             }catch(IOException|RuntimeException e){failure.set(e);throw e;}},ignored->{pick.dismiss();load();},()->{pick.dismiss();load();host.message(NoteImageImport.feedback(failure.get()),true);});
         }));
         pick.show();
@@ -758,7 +763,7 @@ public final class NoteEditorScreen {
         final NoteDraftStore store;
         final NoteDraftStore.Slot slot;
         final android.database.sqlite.SQLiteDatabase connection;
-        final String note,block,base,initial;
+        final String note,block,base,initial,persistedBase;
         final List<NoteDocument.Block> blocks;
         NoteDraftStore.Record record;
         private boolean terminal,usingDraft;
@@ -778,10 +783,31 @@ public final class NoteEditorScreen {
                     if(block!=null&&(target==null||target.kind!=NoteDocument.Kind.TEXT))throw new IllegalStateException("文字块已不存在");
                     initial=target==null?"":target.text;
                     base=MediaRepository.digest(app.exportState());
+                    persistedBase=target==null?base:ordinaryTextBase(owner,target);
                     record=store.read(slot);
                     connection.setTransactionSuccessful();
                 }finally{connection.endTransaction();}
             }
+        }
+        // Separate the persisted recovery anchor from the full-state, open-dialog transaction guard.
+        // This exception is ONLY for an existing text block of an active ordinary note.
+        // No text draft restores a photo, sharing consent, accounting fact or another block's old snapshot.
+        private String ordinaryTextBase(long owner,NoteDocument.Block target)throws IOException{
+            String select="SELECT n.title FROM notes n JOIN activities a ON a.id=n.activity_id WHERE n.id=? AND n.activity_id=? AND a.archived=0 AND NOT EXISTS(SELECT 1 FROM field_notes f WHERE f.note_id=n.id)";
+            try(Cursor c=connection.rawQuery(select,new String[]{note,Long.toString(owner)})){
+                if(!c.moveToFirst())return base;
+                ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                try(java.io.DataOutputStream out=new java.io.DataOutputStream(bytes)){
+                    out.writeUTF("pocket/ordinary-text-draft/1");out.writeLong(owner);
+                    anchorString(out,note);anchorString(out,c.getString(0));anchorString(out,target.id);
+                    out.writeBoolean(target.privateContent);anchorString(out,target.text);
+                }
+                return MediaRepository.digest(bytes.toByteArray());
+            }
+        }
+        private static void anchorString(java.io.DataOutputStream out,String text)throws IOException{
+            // Length-framed UTF-16 code units: exact even for long text; no separator or modified-UTF limit.
+            out.writeInt(text.length());out.writeChars(text);
         }
         private static boolean sameBlocks(List<NoteDocument.Block> a,List<NoteDocument.Block> b){
             if(b==null||a.size()!=b.size())return false;
@@ -811,7 +837,7 @@ public final class NoteEditorScreen {
                 active();noOuter();connection.beginTransaction();
                 try{
                     unchanged();
-                    record=store.save(slot,record.token,base,text);usingDraft=true;
+                    record=store.save(slot,record.token,persistedBase,text);usingDraft=true;
                     connection.setTransactionSuccessful();
                 }finally{connection.endTransaction();}
             }
@@ -820,7 +846,9 @@ public final class NoteEditorScreen {
             synchronized(app){
                 active();noOuter();connection.beginTransaction();
                 try{
-                    unchanged();currentDraft();record.requireBase(base);
+                    unchanged();currentDraft();
+                    // Old drafts stored the whole database digest. Accept those only against that exact state.
+                    record.requireBase(base.equals(record.base)?base:persistedBase);
                     usingDraft=true;connection.setTransactionSuccessful();return record.text;
                 }finally{connection.endTransaction();}
             }

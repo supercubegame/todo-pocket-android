@@ -48,6 +48,10 @@ jobs:
           PYTHONPATH=tools python3 tests/test_r16_production_report.py >r5-evidence/r16-production-report.out
           PYTHONPATH=tools python3 tests/test_r16_split_dispatch.py >r5-evidence/r16-split-dispatch.out
           PYTHONPATH=tools python3 tools/verify_r16_route.py selftest >r5-evidence/r16-route.out
+          PYTHONPATH=tools python3 tools/r17_device.py selftest >r5-evidence/r17-entry.out
+          PYTHONPATH=tools python3 tests/test_r17_split_dispatch.py >r5-evidence/r17-split-dispatch.out
+          PYTHONPATH=tools python3 tests/test_r17_production_report.py >r5-evidence/r17-production-report.out
+          PYTHONPATH=tools python3 tools/verify_r17_route.py selftest >r5-evidence/r17-route.out
           python3 tools/test_r5_receipts.py >r5-evidence/report-selftest.json 2>r5-evidence/report-selftest.err || { rc=$?; cat r5-evidence/report-selftest.err; exit "$rc"; }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -287,6 +291,7 @@ jobs:
             results/device-*/r15/batch-status.json
             results/device-*/r5-evidence/r16/
             results/device-*/r16/
+            results/device-*/r17/
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

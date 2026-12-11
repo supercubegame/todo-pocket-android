@@ -149,28 +149,34 @@ def device():
             from r16_device import run as r16_run
             rec['r16']=r16_run(E/'r16',x,os.environ['MANIFEST'],api)
             need(rec['r16']['status']=='PASS' and rec['r16']['schema']==2 and rec['r16']['labels']==['empty_save_with_draft_rejected_readonly','unsaved_cancel_return_reopen_readonly','keyboard_back_distinct_from_cancel'],'R16 device route incomplete')
+        elif mode=='r17-discard-confirm':
+            from r17_device import run as r17_run
+            rec['r17']=r17_run(E/'r17',x,os.environ['MANIFEST'],api)
+            need(rec['r17']['status']=='PASS' and rec['r17']['schema']==2 and rec['r17']['scope']=='R17_DISCARD_DRAFT_CONFIRM_CANCEL_OR_CONFIRM','R17 device route incomplete')
         else:
             from r5_photo_device import device as receive
             receive(E/'photo',m,os.environ['MANIFEST'],api)
-        if mode != 'r16-text-cancel':
+        if mode not in ('r16-text-cancel','r17-discard-confirm'):
             rec['phases'].append(photo.PHASE)
         rec['status']='PASS'
     finally:store(E/'lane.json',rec)
 
 def trusted_mode(mode=None):
     mode = mode if mode is not None else os.environ.get('ELECTED', 'required')
-    need(mode in ('required','outside','daily-pair','r15-counterexamples','r16-text-cancel'), 'unknown trusted workflow mode')
+    need(mode in ('required','outside','daily-pair','r15-counterexamples','r16-text-cancel','r17-discard-confirm'), 'unknown trusted workflow mode')
     return mode
 
 def validate_lane(r,api,m,digest,mode=None):
     mode=trusted_mode(mode);x=m['identity']
     need(r['identity']==x and r['api']==api and r['manifest']==digest and r['nonce']==f"{x['run']}-{x['attempt']}-{api}-original",'wrong lane identity')
-    expected_phases = PHASES[:3] if mode == 'r16-text-cancel' else PHASES
+    expected_phases = PHASES[:3] if mode in ('r16-text-cancel','r17-discard-confirm') else PHASES
     need(r['status']=='PASS' and r['phases']==expected_phases and set(r['installed'])==set(NAMES),'incomplete execution')
     if mode == 'r16-text-cancel':
         need(r.get('mode') == mode and isinstance(r.get('r16'),dict) and r['r16'].get('schema') == 2,'trusted R16 evidence missing')
+    elif mode == 'r17-discard-confirm':
+        need(r.get('mode') == mode and isinstance(r.get('r17'),dict) and r['r17'].get('schema') == 2,'trusted R17 evidence missing')
     else:
-        need('r16' not in r,'unrequested R16 evidence in ordinary lane')
+        need('r16' not in r and 'r17' not in r,'unrequested R16/R17 evidence in ordinary lane')
     for name in NAMES:
         rows=r['installed'][name];v=m['files'][name];need(len(rows)==1,'one pull per role');z=rows[0];need(z['status']=='PASS' and z['exact'] is True and z['actual_bytes']==z['expected_bytes']==v['bytes'] and z['actual_sha256']==z['expected_sha256']==v['sha256'] and z['transfer']['attempts']==1 and z['transfer']['returncode']==0,'wrong installed bytes')
 
@@ -208,7 +214,7 @@ def report():
         for phase in PHASES[:2]:
             raw=(f/(phase+'.out')).read_bytes();meta=load(f/(phase+'.json'));need(meta['stdout']==sha(raw) and meta['exit']==0 and meta['attempts']==1,'invalid raw instrumentation');text=raw.decode();need(text.splitlines().count('R5_RUNTIME '+r['nonce']+' '+x['sha']+' '+phase)==1,'stale raw log');(_baseline_raw(text,api,r['nonce'],'original') if phase==PHASES[0] else ledger_parse(text,api))
         db_replay(f/'result.db',r['nonce'],x['sha']);bad=load(f/'sql-refused.json');out=(f/'sql-refused.out').read_bytes();err=(f/'sql-refused.err').read_bytes();need(bad['exit']!=0 and bad['attempts']==1 and bad['stdout']==sha(out) and bad['stderr']==sha(err) and b'wrong plan or insufficient remaining credit' in out+err,'negative control absent')
-        if mode != 'r16-text-cancel':
+        if mode not in ('r16-text-cancel','r17-discard-confirm'):
             photo.replay(f/'photo',m,digest,api)
     if mode == 'r15-counterexamples':
         from r15_evidence_contract import validate_report
@@ -216,7 +222,12 @@ def report():
     elif mode == 'r16-text-cancel':
         import r16_replay
         r16_replay.report(Path('results'), x, digest, m)
-    if mode == 'r16-text-cancel':
+    elif mode == 'r17-discard-confirm':
+        import r17_replay
+        r17_replay.report(Path('results'), x, digest, m)
+    if mode == 'r17-discard-confirm':
+        s=f"R17 discard preview `{x['sha'][:12]}`: API 26 + 34 tombstone-confirm/cancel evidence replayed from raw commands/UI/stopped SQLite/draft bytes."
+    elif mode == 'r16-text-cancel':
         s=f"R16 preview `{x['sha'][:12]}`: API 26 + 34 schema-2 split cases replayed from raw commands/UI/stopped SQLite/draft bytes; no photo success claimed."
     else:
         s=f"R5 preview `{x['sha'][:12]}`: API 26 + 34 installed identical preview bytes. Ledger, font and isolated SQL retained. App SHA-256 `{m['files']['app.apk']['sha256']}`. Run {x['run']}/{x['attempt']}."

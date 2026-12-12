@@ -1,0 +1,149 @@
+name: Task63 native card proof
+on:
+  push:
+    branches: [candidate/task63-raster]
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+permissions:
+  contents: read
+
+jobs:
+  build-seal:
+    if: github.run_attempt == 1 && github.repository == 'supercubegame/todo-pocket-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select and pin JDK 17
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = 3120fd1e93077a5d10c48a28d89ecb161c1b84ed
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          "$JAVA_HOME_17_X64/bin/java" -version
+      - name: Parse Android test Java sources before SDK setup
+        run: java tools/Task6466SyntaxGate.java src/androidTest/java
+      - name: Install pinned Gradle 8.9 and Android 35 build inputs
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/task6466-gradle"
+          mkdir -p "$d"
+          curl --fail --location --show-error --silent \
+            https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$d/gradle.zip"
+          echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $d/gradle.zip" | sha256sum -c -
+          unzip -q "$d/gradle.zip" -d "$d"
+          echo "$d/gradle-8.9/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+      - name: Build once and seal both APKs
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y python3-pil
+          mkdir -p "$RUNNER_TEMP/card63-pair"
+          gradle --no-daemon --console=plain -PpocketTask63Runner=true assembleDebug assembleDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/card63-pair/build.log"
+          /usr/bin/python3 tools/card63_host/hosted.py seal
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: card63-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/card63-pair/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  worker:
+    needs: build-seal
+    if: ${{ needs.build-seal.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 34]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SUITE: card63
+      API: ${{ matrix.api }}
+      # This serial is local to this hosted runner only. Four independent
+      # runners may all report emulator-5554 without an identity collision.
+      SERIAL_SCOPE: per-hosted-runner
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Prepare failure evidence directory
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p worker-output
+          printf 'suite=%s api=%s serial_scope=%s\n' "$SUITE" "$API" "$SERIAL_SCOPE" > worker-output/start.txt
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: card63-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/card63-pair/
+      - name: Provision pinned SDK layout for this isolated runner
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0 python3-pil
+          bash tools/task6466_prepare_emulator.sh
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check 2>&1 | tee "$RUNNER_TEMP/worker-output/accel.log"
+          grep -Ei '^KVM.*(installed and usable|is usable)' "$RUNNER_TEMP/worker-output/accel.log"
+      - uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          emulator-port: 5554
+          emulator-boot-timeout: 300
+          disable-animations: false
+          disable-linux-hw-accel: 'false'
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on
+          script: /usr/bin/python3 tools/card63_host/hosted.py worker
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: card63-api${{ matrix.api }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/worker-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  final-report:
+    if: ${{ always() && needs.build-seal.result == 'success' }}
+    needs: [build-seal,worker]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: card63-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/card63-pair/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: card63-api*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/workers/
+          merge-multiple: false
+      - run: sudo apt-get install -y python3-pil && /usr/bin/python3 tools/card63_host/hosted.py report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: card63-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/card63-report.json

@@ -1,8 +1,8 @@
 # #09/#51 fixed-a84 candidate review package
 
 This package is a single opt-in candidate commit intended for
-`candidate/task0951-device`. It must be published as a direct child of
-`75d04321bf823d3e67fc5e3b3752b6379da8010c` in
+`candidate/task0951-tables`. It must be published as a direct child of
+`d7b710d9edac0fc46d3b73829a336ea5a71b83ef` in
 `supercubegame/todo-pocket-android`; main, PR8, R18, release branches, and
 schedules are outside the route.
 

@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 AUTHORIZED_REPOSITORY = "supercubegame/todo-pocket-android"
-AUTHORIZED_PARENT = "75d04321bf823d3e67fc5e3b3752b6379da8010c"
-AUTHORIZED_BASE_TREE = "bf743db3bfaa1a88f858a86e09926b6eabdebcb8"
-ROUTE_BRANCH = "candidate/task0951-device"
+AUTHORIZED_PARENT = "d7b710d9edac0fc46d3b73829a336ea5a71b83ef"
+AUTHORIZED_BASE_TREE = "0912db7f3b6c1a430cb830ab4a48d2eb47123a4a"
+ROUTE_BRANCH = "candidate/task0951-tables"
 GRADLE = "8.9"
 PROPERTY = "-PpocketStepArchiveRunner=true"
 TASKS = ("assembleDebug", "assembleDebugAndroidTest")

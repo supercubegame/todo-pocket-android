@@ -372,7 +372,7 @@ public final class ActivityStepArchiveDeviceTest extends Instrumentation {
     }
 
     private static byte[] ordinaryState(AppDatabase db) throws Exception {
-        Method method = AppDatabase.class.getDeclaredMethod("encodeState", SQLiteDatabase.class);
+        Method method = AppDatabase.class.getDeclaredMethod("stepArchiveOrdinaryState", SQLiteDatabase.class);
         method.setAccessible(true);
         try { return ((byte[]) method.invoke(null, db.getReadableDatabase())).clone(); }
         catch (InvocationTargetException e) {

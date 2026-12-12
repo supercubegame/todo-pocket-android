@@ -4,7 +4,7 @@ on:
   # Push-only is intentional: a manual-dispatch workflow must live on the
   # default branch, while main must remain untouched for this opt-in lane.
   push:
-    branches: [candidate/task0951-device]
+    branches: [candidate/task0951-tables]
     paths:
       - '.github/workflows/task0951-review.yml'
       - 'tools/task0951_review_orchestrator.py'
@@ -22,16 +22,16 @@ permissions:
 env:
   PYTHONDONTWRITEBYTECODE: "1"
   AUTHORIZED_REPOSITORY: supercubegame/todo-pocket-android
-  AUTHORIZED_PARENT: 75d04321bf823d3e67fc5e3b3752b6379da8010c
-  AUTHORIZED_BASE_TREE: bf743db3bfaa1a88f858a86e09926b6eabdebcb8
-  ROUTE_BRANCH: candidate/task0951-device
+  AUTHORIZED_PARENT: d7b710d9edac0fc46d3b73829a336ea5a71b83ef
+  AUTHORIZED_BASE_TREE: 0912db7f3b6c1a430cb830ab4a48d2eb47123a4a
+  ROUTE_BRANCH: candidate/task0951-tables
   GRADLE_VERSION: '8.9'
   SDK_PLATFORM: '35'
   SDK_BUILD_TOOLS: '35.0.0'
 
 jobs:
   build_pair:
-    if: github.repository == 'supercubegame/todo-pocket-android' && github.ref == 'refs/heads/candidate/task0951-device' && github.sha != ''
+    if: github.repository == 'supercubegame/todo-pocket-android' && github.ref == 'refs/heads/candidate/task0951-tables' && github.sha != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -94,7 +94,7 @@ jobs:
 
   device:
     needs: build_pair
-    if: needs.build_pair.result == 'success' && github.repository == 'supercubegame/todo-pocket-android' && github.ref == 'refs/heads/candidate/task0951-device'
+    if: needs.build_pair.result == 'success' && github.repository == 'supercubegame/todo-pocket-android' && github.ref == 'refs/heads/candidate/task0951-tables'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -111,6 +111,24 @@ jobs:
         with:
           name: task0951-pair
           path: task0951-pair
+      - name: Prepare Android emulator executable before KVM probe
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/task0951-worker/api${{ matrix.api }}"; mkdir -p "$d"
+          (set -e; sudo apt-get update && sudo apt-get install -y --no-install-recommends libpulse0 && dpkg-query -W libpulse0) 2>&1 | tee "$d/emulator-packages.log"
+          bash tools/task0951_prepare_emulator.sh 2>&1 | tee "$d/emulator-setup.log"
+      - name: Check KVM as the runner user before boot
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/task0951-worker/api${{ matrix.api }}"; mkdir -p "$d"
+          stat /dev/kvm > "$d/kvm-stat.log" 2>&1
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          rc=0; "$ANDROID_HOME/emulator/emulator" -accel-check > "$d/accel.log" 2>&1 || rc=$?
+          echo "$rc" > "$d/accel.rc"; cat "$d/accel.log"
+          python3 tools/task0951_reuse.py accel "$d/accel.rc" "$d/accel.log"
       # One scalar repository command; no inline multiline emulator shell.
       - uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a
         with:
@@ -121,7 +139,8 @@ jobs:
           emulator-boot-timeout: 300
           force-avd-creation: true
           disable-animations: false
-          emulator-options: -no-window -no-audio -no-boot-anim
+          disable-linux-hw-accel: 'false'
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on
           script: python3 tools/task0951_review_orchestrator.py worker --pair task0951-pair/pair.json --out "$RUNNER_TEMP/task0951-worker/api${{ matrix.api }}" --serial emulator-5554 --runner-scope github-${{ github.run_id }}-${{ github.run_attempt }}-api${{ matrix.api }} --api ${{ matrix.api }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -134,7 +153,7 @@ jobs:
 
   report:
     needs: [build_pair, device]
-    if: always() && github.repository == 'supercubegame/todo-pocket-android' && github.ref == 'refs/heads/candidate/task0951-device'
+    if: always() && github.repository == 'supercubegame/todo-pocket-android' && github.ref == 'refs/heads/candidate/task0951-tables'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

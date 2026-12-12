@@ -20,7 +20,7 @@ checks={
  'ordinary_codec':'candidate(plan.expected)',
  'atomic_rows':'deleteRows(db); copyRows(ordinary, db)',
  'atomic_steps':'replaceBackupStateInTransaction(db, full.steps)',
- 'stale_ordinary':'Arrays.equals(encodeState(db), plan.before)',
+ 'stale_ordinary':'Arrays.equals(stepArchiveOrdinaryState(db), plan.before)',
  'stale_steps':'ActivityStepBackupCodec.encode(ActivityStepStore.readBackupState(db))',
  'legacy_projection':'projectLegacyCreate(db, activity, rows)',
  'contract_artifact':'emits the existing ZIP artifact',

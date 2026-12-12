@@ -472,7 +472,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
         Ledger.positive(source);SQLiteDatabase db=getReadableDatabase();noteDeletionNoOuterTransaction(db);db.beginTransaction();
         try(Cursor c=db.rawQuery("SELECT a.category_id,a.application_id,a.title,c.name,p.name FROM activities a JOIN categories c ON c.id=a.category_id LEFT JOIN applications p ON p.id=a.application_id WHERE a.id=? AND a.archived=0",new String[]{Long.toString(source)})){
             if(!c.moveToFirst())throw new IllegalStateException("活动不存在或已归档，未创建副本");long category=c.getLong(0),app=c.isNull(1)?0:c.getLong(1);require(app==0||!c.isNull(4),"原活动的应用关联无效");
-            ActivityTemplatePlan plan=new ActivityTemplatePlan(this,db,source,category,app,c.getString(2),c.getString(3),app==0?"无":c.getString(4),templateLinks(db,"paths",source),templateLinks(db,"tags",source),noteDeletionState(db));
+            ActivityTemplatePlan plan=new ActivityTemplatePlan(this,db,source,category,app,c.getString(2),c.getString(3),app==0?"无":c.getString(4),templateLinks(db,"paths",source),templateLinks(db,"tags",source),templateState(db));
             db.setTransactionSuccessful();return plan;
         }finally{db.endTransaction();}
     }
@@ -480,8 +480,8 @@ public final class AppDatabase extends SQLiteOpenHelper {
      * Compare every other row/rowid and registry, including inactive/same-name sources and schema4 shortcuts.
      * No image files or drafts are opened. The existing 8 MiB snapshot guard applies on both sides. */
     private static byte[] templatePriorState(SQLiteDatabase db,long created,long prev){
-        comparisonLayout(db);try{LimitedBytes bytes=new LimitedBytes();DataOutputStream out=new DataOutputStream(bytes);String[] tables=comparisonTables(db.getVersion());out.writeInt(0x4e444c31);out.writeInt(db.getVersion());out.writeInt(tables.length);
-            for(String table:tables){String by=table.equals("activities")?"id":(table.equals("paths")||table.equals("tags")?"activity_id":null);
+        String[] tables=templateTables(db);try{LimitedBytes bytes=new LimitedBytes();DataOutputStream out=new DataOutputStream(bytes);out.writeInt(0x4e444c31);out.writeInt(db.getVersion());out.writeInt(tables.length);
+            for(String table:tables){String by=table.equals("activities")?"id":(table.equals("paths")||table.equals("tags")||table.equals(ActivityStepStore.TABLE)?"activity_id":null);
                 String q=by==null?comparisonQuery(table):"SELECT rowid,* FROM "+table+" WHERE "+by+"<>? ORDER BY rowid";
                 try(Cursor c=db.rawQuery(q,by==null?null:new String[]{Long.toString(created)})){
                     int revisionColumn=table.equals("revision")?c.getColumnIndexOrThrow("value"):-1;
@@ -495,7 +495,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
         if(plan==null||plan.owner!=this)throw new IllegalArgumentException("模板预览不属于当前数据库");
         if(plan.terminal||plan.session!=restoreSession){plan.close();throw new IllegalStateException("预览已取消、使用或失效，请重新打开");}plan.terminal=true;
         try{String clean=text(desiredTitle);SQLiteDatabase conn=getWritableDatabase();noteDeletionNoOuterTransaction(conn);if(conn!=plan.connection||!conn.isOpen())throw new IllegalStateException("数据库连接已变化");
-            return tx(db->{if(!Arrays.equals(plan.before,noteDeletionState(db)))throw new IllegalStateException("本机内容已变化，请重新预览");
+            return tx(db->{if(!Arrays.equals(plan.before,templateState(db)))throw new IllegalStateException("本机内容已变化，请重新预览");
                 long id,prev=revision(db),next=Math.incrementExact(prev);try(Cursor c=db.rawQuery("SELECT MAX(id) FROM activities",null)){require(c.moveToFirst()&&!c.isNull(0),"源活动不存在");id=Math.incrementExact(c.getLong(0));}Ledger.positive(id);
                 db.execSQL("INSERT INTO activities(id,category_id,application_id,title,archived) VALUES(?,?,?,?,0)",new Object[]{id,plan.categoryId,plan.applicationId==0?null:Long.valueOf(plan.applicationId),clean});
                 if(ActivityStepStore.installed(db)) ActivityStepStore.copyTemplateAndProjectInTransaction(db,plan.sourceId,id);
@@ -504,6 +504,14 @@ public final class AppDatabase extends SQLiteOpenHelper {
                 if(bump(db)!=next||revision(db)!=next)throw new IllegalStateException("创建修订不一致，已拒绝提交");
                 try(Cursor c=db.rawQuery("SELECT category_id,application_id,title,archived FROM activities WHERE id=?",new String[]{Long.toString(id)})){
                     require(c.moveToFirst()&&c.getLong(0)==plan.categoryId&&(plan.applicationId==0?c.isNull(1):!c.isNull(1)&&c.getLong(1)==plan.applicationId)&&clean.equals(c.getString(2))&&c.getLong(3)==0&&!c.moveToNext(),"新活动身份或关联不一致");}
+                if(ActivityStepStore.installed(db)){
+                    List<ActivityStepStore.Record> src=ActivityStepStore.read(db,plan.sourceId), dst=ActivityStepStore.read(db,id);
+                    require(src.size()==dst.size(),"复制步骤数量不一致");
+                    for(int i=0;i<src.size();i++){
+                        ActivityStepStore.Record x=src.get(i), y=dst.get(i);
+                        require(y.stepId.equals("copy-"+id+"-"+(i+1)) && x.position==y.position && x.title.equals(y.title) && x.completion==y.completion,"复制步骤身份或内容不一致");
+                    }
+                }
                 if(!plan.paths.equals(templateLinks(db,"paths",id))||!plan.tags.equals(templateLinks(db,"tags",id))||!Arrays.equals(plan.before,templatePriorState(db,id,prev)))throw new IllegalStateException("模板创建回读不一致，已拒绝提交");return id;
             });
         }finally{plan.close();}
@@ -1112,10 +1120,27 @@ public final class AppDatabase extends SQLiteOpenHelper {
      */
     private static byte[] noteDeletionState(SQLiteDatabase db){
         comparisonLayout(db);
+        return typedSnapshot(db,comparisonTables(db.getVersion()));
+    }
+    private static String[] templateTables(SQLiteDatabase db){
+        if(db.getVersion()!=2 || !ActivityStepStore.installed(db)){comparisonLayout(db);return comparisonTables(db.getVersion());}
+        return stepArchiveTables(db);
+    }
+    private static String[] stepArchiveTables(SQLiteDatabase db){
+        require(db.getVersion()==2,"步骤快照仅支持 schema2");
+        String[] tables=Arrays.copyOf(SNAPSHOT_TABLES,SNAPSHOT_TABLES.length+1);tables[SNAPSHOT_TABLES.length]=ActivityStepStore.TABLE;
+        tableSet(db,tables);
+        try(Cursor c=db.rawQuery("SELECT * FROM activity_steps LIMIT 0",null)){
+            require(Arrays.equals(c.getColumnNames(),new String[]{"activity_id","step_id","position","title","completed"}),"步骤表列集合不一致");
+        }
+        return tables;
+    }
+    private static byte[] templateState(SQLiteDatabase db){return typedSnapshot(db,templateTables(db));}
+    private static byte[] typedSnapshot(SQLiteDatabase db,String[] tables){
         try{
             LimitedBytes bytes=new LimitedBytes();DataOutputStream out=new DataOutputStream(bytes);
-            out.writeInt(0x4e444c31);out.writeInt(db.getVersion());out.writeInt(comparisonTables(db.getVersion()).length);
-            for(String table:comparisonTables(db.getVersion()))try(Cursor c=db.rawQuery(comparisonQuery(table),null)){
+            out.writeInt(0x4e444c31);out.writeInt(db.getVersion());out.writeInt(tables.length);
+            for(String table:tables)try(Cursor c=db.rawQuery(comparisonQuery(table),null)){
                 utf8(out,table);out.writeInt(c.getColumnCount());for(String name:c.getColumnNames())utf8(out,name);out.writeInt(c.getCount());
                 while(c.moveToNext())for(int i=0;i<c.getColumnCount();i++){
                     Object value=cell(c,i);out.writeByte(c.getType(i));
@@ -1709,11 +1734,14 @@ public final class AppDatabase extends SQLiteOpenHelper {
 
     private static final int STATE_LIMIT=8*1024*1024; // Coupled to BackupArchive metadata budget.
     private static void require(boolean condition,String message){if(!condition)throw new IllegalArgumentException(message);}
-    private static void tableSet(SQLiteDatabase db){
+    private static void tableSet(SQLiteDatabase db){tableSet(db,SNAPSHOT_TABLES);}
+    private static void tableSet(SQLiteDatabase db,String[] expected){
         Set<String> actual=new HashSet<>();try(Cursor c=db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'",null)){
             while(c.moveToNext()){String name=c.getString(0);if(!name.equals("android_metadata")&&!name.startsWith("sqlite_"))actual.add(name);}
         }
-        require(actual.equals(new HashSet<>(Arrays.asList(SNAPSHOT_TABLES))),"备份表集合与当前实现不一致，拒绝遗漏数据");
+        Set<String> missing=new HashSet<>(Arrays.asList(expected)), extra=new HashSet<>(actual);
+        missing.removeAll(actual);extra.removeAll(Arrays.asList(expected));
+        require(missing.isEmpty() && extra.isEmpty(),"备份表集合与当前实现不一致，拒绝遗漏数据 missing="+missing+" extra="+extra);
     }
     private static final class LimitedBytes extends ByteArrayOutputStream {
         @Override public synchronized void write(int value){require(count<STATE_LIMIT,"备份状态超过内存预算");super.write(value);}
@@ -1728,8 +1756,9 @@ public final class AppDatabase extends SQLiteOpenHelper {
     }
     private static Object cell(Cursor c,int i){switch(c.getType(i)){case Cursor.FIELD_TYPE_NULL:return null;case Cursor.FIELD_TYPE_INTEGER:return c.getLong(i);case Cursor.FIELD_TYPE_STRING:return c.getString(i);case Cursor.FIELD_TYPE_BLOB:return c.getBlob(i);default:throw new IllegalArgumentException("备份不接受浮点或未知 SQL 类型");}}
     private static String insertSql(String table,int columns){String[] marks=new String[columns];Arrays.fill(marks,"?");return "INSERT INTO "+table+" VALUES("+String.join(",",marks)+")";}
-    private static byte[] encodeState(SQLiteDatabase db){
-        tableSet(db);
+    private static byte[] encodeState(SQLiteDatabase db){tableSet(db);return encodeOrdinaryRows(db);}
+    private static byte[] stepArchiveOrdinaryState(SQLiteDatabase db){stepArchiveTables(db);return encodeOrdinaryRows(db);}
+    private static byte[] encodeOrdinaryRows(SQLiteDatabase db){
         try{LimitedBytes bytes=new LimitedBytes();DataOutputStream out=new DataOutputStream(bytes);out.writeInt(0x50544442);out.writeInt(1);out.writeInt(2);out.writeInt(SNAPSHOT_TABLES.length);
             for(String table:SNAPSHOT_TABLES)try(Cursor c=db.rawQuery("SELECT * FROM "+table+" ORDER BY rowid",null)){
                 utf8(out,table);out.writeInt(c.getColumnCount());for(String name:c.getColumnNames())utf8(out,name);out.writeInt(c.getCount());
@@ -1882,7 +1911,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
         try {
             require(nonemptyBusiness(db), "全归档候选拒绝空的工作数据库");
             steps = ActivityStepStore.readBackupState(db);
-            ordinary = encodeState(db);
+            ordinary = stepArchiveOrdinaryState(db);
             require(steps.revision == revisionValue(db), "步骤修订与业务状态不一致");
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
@@ -1932,7 +1961,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
             live.beginTransactionNonExclusive();
             try {
                 require(nonemptyBusiness(live), "全归档候选拒绝空的工作数据库");
-                before = encodeState(live);
+                before = stepArchiveOrdinaryState(live);
                 currentSteps = ActivityStepStore.readBackupState(live);
                 live.setTransactionSuccessful();
             } finally { live.endTransaction(); }
@@ -1944,7 +1973,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
     }
 
     private static void unchangedActivityStepRestore(SQLiteDatabase db, ActivityStepRestorePlan plan) {
-        require(Arrays.equals(encodeState(db), plan.before), "本机数据已变化，请重新预览恢复");
+        require(Arrays.equals(stepArchiveOrdinaryState(db), plan.before), "本机数据已变化，请重新预览恢复");
         require(Arrays.equals(ActivityStepBackupCodec.encode(ActivityStepStore.readBackupState(db)), plan.beforeSteps),
             "步骤数据已变化，请重新预览恢复");
         require(nonemptyBusiness(db), "恢复目标已为空，拒绝替换");
@@ -1991,7 +2020,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
                 unchangedActivityStepRestore(db, plan);
                 deleteRows(db); copyRows(ordinary, db);
                 ActivityStepStore.replaceBackupStateInTransaction(db, full.steps);
-                require(Arrays.equals(encodeState(db), plan.expected), "恢复事务普通状态回读不一致");
+                require(Arrays.equals(stepArchiveOrdinaryState(db), plan.expected), "恢复事务普通状态回读不一致");
                 require(Arrays.equals(ActivityStepBackupCodec.encode(ActivityStepStore.readBackupState(db)), plan.expectedSteps),
                     "恢复事务步骤状态回读不一致");
                 return null;

@@ -27,7 +27,7 @@ def wiring_main() -> None:
     assert "FakeExecutor" not in source
     workflow = (ROOT / ".github/workflows/task0951-review.yml").read_text()
     assert "workflow_dispatch" not in workflow
-    assert "branches: [candidate/task0951-device]" in workflow
+    assert "branches: [candidate/task0951-tables]" in workflow
     assert "pull_request:" not in workflow and "schedule:" not in workflow
     assert "--expected-head \"$GITHUB_SHA\"" in workflow
     assert "name: '#09/#51 fixed-a84 candidate review'" in workflow
@@ -51,9 +51,9 @@ def test_detached_preflight_and_download_layouts() -> None:
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
         head = subprocess.check_output(["git", "-C", str(clone), "rev-parse", "HEAD"], text=True).strip()
         command = ("set -euo pipefail; PYTHONDONTWRITEBYTECODE=1 python3 tools/task0951_review_orchestrator.py preflight "
-                   f"--repo {clone} --expected-head {head} --expected-parent 75d04321bf823d3e67fc5e3b3752b6379da8010c "
-                   f"--expected-base-tree bf743db3bfaa1a88f858a86e09926b6eabdebcb8 "
-                   "--expected-branch candidate/task0951-device --expected-ref refs/heads/candidate/task0951-device "
+                   f"--repo {clone} --expected-head {head} --expected-parent d7b710d9edac0fc46d3b73829a336ea5a71b83ef "
+                   f"--expected-base-tree 0912db7f3b6c1a430cb830ab4a48d2eb47123a4a "
+                   "--expected-branch candidate/task0951-tables --expected-ref refs/heads/candidate/task0951-tables "
                    f"--repository supercubegame/todo-pocket-android | tee {out / 'preflight.json'}")
         subprocess.run(["bash", "-c", command], cwd=ROOT, env=env, text=True, check=True)
         assert json.loads((out / "preflight.json").read_text())["branch"].startswith("(detached:")

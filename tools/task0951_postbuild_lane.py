@@ -134,6 +134,7 @@ def parse_tokens(line:str)->dict[str,str]:
 def parse_receipt(raw:str,scope:str,api:int,source:dict[str,Any],qemu:str,nonce:str,attempt:int)->list[dict[str,str]]:
     rows=[]; finals=[]
     for line in raw.splitlines():
+        line=line.removeprefix("INSTRUMENTATION_RESULT: stream=")
         if line.startswith("TASK0951_CASE "):
             d=parse_tokens(line)
             if "id" not in d or "result" not in d: bad("malformed case line")

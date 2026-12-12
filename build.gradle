@@ -51,16 +51,30 @@ android {
     buildToolsVersion '35.0.0'
     defaultConfig {
         applicationId 'com.supercubegame.pockettodo.v12'
+        def task6466UnifiedRunner = providers.gradleProperty('pocketTask6466Runner').orElse('false').get() == 'true'
+        def task64Runner = providers.gradleProperty('pocketTask64Runner').orElse('false').get() == 'true'
+        def task66SavedViewRunner = providers.gradleProperty('pocketTask66SavedViewRunner').orElse('false').get() == 'true'
+        if ([task6466UnifiedRunner, task64Runner, task66SavedViewRunner].count { it } > 1) {
+            throw new GradleException('Task64/Task66 opt-in runner properties are mutually exclusive')
+        }
         minSdk 26
         targetSdk 34
         versionCode 3
         versionName '1.2'
         // One explicit runner per test APK; host restores the default test bytes.
-        testInstrumentationRunner (providers.gradleProperty('pocketSchema3RestoreRunner').orElse('false').get() == 'true'
-            ? 'com.supercubegame.pockettodo.Schema3RestoreTests'
-            : providers.gradleProperty('pocketSchema3Runner').orElse('false').get() == 'true'
-                ? 'com.supercubegame.pockettodo.Schema3DeviceTest'
-                : 'com.supercubegame.pockettodo.V12DeviceTest')
+        testInstrumentationRunner (task6466UnifiedRunner
+            ? 'com.supercubegame.pockettodo.Task6466UnifiedInstrumentation'
+            : task64Runner
+                ? 'com.supercubegame.pockettodo.Task64OptInInstrumentation'
+                : task66SavedViewRunner
+                    ? 'com.supercubegame.pockettodo.Task66SavedViewRepositoryInstrumentation'
+                    : providers.gradleProperty('pocketTask71FullBackupRunner').orElse('false').get() == 'true'
+                        ? 'com.supercubegame.pockettodo.Task71FullBackupInstrumentation'
+                        : providers.gradleProperty('pocketSchema3RestoreRunner').orElse('false').get() == 'true'
+                            ? 'com.supercubegame.pockettodo.Schema3RestoreTests'
+                            : providers.gradleProperty('pocketSchema3Runner').orElse('false').get() == 'true'
+                                ? 'com.supercubegame.pockettodo.Schema3DeviceTest'
+                                : 'com.supercubegame.pockettodo.V12DeviceTest')
     }
     signingConfigs {
         if (releaseMode) {

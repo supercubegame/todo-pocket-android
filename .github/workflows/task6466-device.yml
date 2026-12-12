@@ -1,0 +1,184 @@
+name: Task64 and Task66 independent device review
+on:
+  push:
+    branches: [candidate/task6466-device]
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+permissions:
+  contents: read
+
+jobs:
+  build-seal:
+    if: github.run_attempt == 1 && github.repository == 'supercubegame/todo-pocket-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select and pin JDK 17
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = fa0a01c39fd2aacca8d82adc60efae7a3ec30af1
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          "$JAVA_HOME_17_X64/bin/java" -version
+      - name: Install pinned Gradle 8.9 and Android 35 build inputs
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/task6466-gradle"
+          mkdir -p "$d"
+          curl --fail --location --show-error --silent \
+            https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$d/gradle.zip"
+          echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $d/gradle.zip" | sha256sum -c -
+          unzip -q "$d/gradle.zip" -d "$d"
+          echo "$d/gradle-8.9/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+      - name: One Gradle invocation, exact fresh APK pair, package and runner seal
+        env:
+          PAIR_NONCE: ${{ hashFiles('build.gradle', 'settings.gradle') }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          nonce="$(printf '%s' "${PAIR_NONCE}${GITHUB_SHA}${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}" | sha256sum | cut -c1-32)"
+          python3 "$GITHUB_WORKSPACE/tools/task6466_hosted.py" build \
+            --root "$GITHUB_WORKSPACE" --output ci-sealed \
+            --pair-nonce "$nonce" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+          test "$(find ci-sealed/sealed -maxdepth 1 -type f -name '*.apk' | wc -l)" -eq 2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: task6466-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-sealed/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  worker:
+    needs: build-seal
+    if: ${{ needs.build-seal.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [task64, task66]
+        api: [26, 34]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SUITE: ${{ matrix.suite }}
+      API: ${{ matrix.api }}
+      # This serial is local to this hosted runner only. Four independent
+      # runners may all report emulator-5554 without an identity collision.
+      SERIAL_SCOPE: per-hosted-runner
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Prepare failure evidence directory
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p worker-output
+          printf 'suite=%s api=%s serial_scope=%s\n' "$SUITE" "$API" "$SERIAL_SCOPE" > worker-output/start.txt
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: task6466-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-sealed/
+      - name: Provision pinned SDK layout for this isolated runner
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0
+          bash tools/task6466_prepare_emulator.sh
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check 2>&1 | tee "$RUNNER_TEMP/worker-output/accel.log"
+          grep -Ei '^KVM.*(installed and usable|is usable)' "$RUNNER_TEMP/worker-output/accel.log"
+      - uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          emulator-port: 5554
+          emulator-boot-timeout: 300
+          disable-animations: false
+          disable-linux-hw-accel: 'false'
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on
+          script: python3 tools/task6466_hosted.py worker --root . --sealed "$RUNNER_TEMP/ci-sealed" --output "$RUNNER_TEMP/worker-output" --suite "$SUITE" --api "$API" --serial emulator-5554
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: task6466-worker-${{ matrix.suite }}-api${{ matrix.api }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/worker-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  final-report:
+    needs: [build-seal, worker]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Download the sealed pair when build succeeded
+        if: ${{ needs.build-seal.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: task6466-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-sealed/
+      - name: Download every worker report, including failed workers
+        if: ${{ needs.build-seal.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: task6466-worker-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-workers/
+          merge-multiple: false
+      - name: Produce one bounded final report
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p ci-final
+          if test -f ci-sealed/pair.json; then
+            # download-artifact preserves each artifact directory; normalize the
+            # four exact job IDs before combining, without comparing serials globally.
+            for lane in task64-api26 task66-api26 task64-api34 task66-api34; do
+              src="ci-workers/task6466-worker-${lane}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+              test -d "$src" && cp -a "$src" "ci-final/$lane"
+            done
+            set +e
+            python3 "$GITHUB_WORKSPACE/tools/task6466_hosted.py" report --root "$GITHUB_WORKSPACE" --sealed ci-sealed --output ci-final
+            rc=$?
+            set -e
+            echo "report_exit=$rc" > ci-final/report-exit.txt
+            exit "$rc"
+          else
+            printf '%s\n' '{"schema":3,"mode":"HOSTED_ACTUAL","acceptance_class":"HOST_ONLY","host_only":true,"status":"FAIL","errors":["build/seal did not produce ci-sealed/pair.json"]}' > ci-final/final-report.json
+            echo 'report_exit=1' > ci-final/report-exit.txt
+            exit 1
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: task6466-final-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-final/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

@@ -94,8 +94,7 @@ final class Task64InputConnectionChecks {
         SpannableString fixture = new SpannableString("文");
         fixture.setSpan(new StyleSpan(Typeface.BOLD), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         fixture.setSpan(new URLSpan("https://synthetic.invalid/"), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        fixture.setSpan(new ImageSpan(targetActivityContext,
-                new ColorDrawable(0xffff0000)), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        fixture.setSpan(new ImageSpan(new ColorDrawable(0xffff0000)), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         field.seedCommitted("ab");
         field.setSelection(2);
         need(field.pasteSynthetic(fixture), "synthetic paste refused");

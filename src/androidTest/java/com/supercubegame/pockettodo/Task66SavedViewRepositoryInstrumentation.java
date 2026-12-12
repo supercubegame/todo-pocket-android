@@ -143,13 +143,15 @@ public final class Task66SavedViewRepositoryInstrumentation extends Instrumentat
             List<Task66SavedViewRepository.Match> partial=f.metadata.query(f.business.getReadableDatabase(),1);
             assertMatches(partial,new long[]{100,101},new long[]{460,300},"partial receipt keeps activity match and updates live total");
             Task71Store.Balance balance=findBalance(f.business.balances(),"plan-100-a");
-            need(balance.receivedCents==40&&balance.pendingCents==60,"partial balance is 40 received and 60 pending");
-            receipt(f.business,"rest-60",100,"plan-100-a",60);
+            checkPlanBalance(balance,300,40,260);
+            receipt(f.business,"rest-260",100,"plan-100-a",260);
+            checkPlanBalance(findBalance(f.business.balances(),"plan-100-a"),300,300,0);
+            checkPlanBalance(findBalance(f.business.balances(),"plan-100-b"),200,0,200);
             receipt(f.business,"full-200",100,"plan-100-b",200);
             List<Task66SavedViewRepository.Match> settled=f.metadata.query(f.business.getReadableDatabase(),1);
             assertMatches(settled,new long[]{101},new long[]{300},"full settlement removes only fully settled activity");
             balance=findBalance(f.business.balances(),"plan-100-b");
-            need(balance.receivedCents==200&&balance.pendingCents==0,"second plan fully settled");
+            checkPlanBalance(balance,200,200,0);
         }
     }
 
@@ -227,6 +229,14 @@ public final class Task66SavedViewRepositoryInstrumentation extends Instrumentat
     private static void receipt(Task71Store business,String event,long owner,String plan,long cents) {
         Ledger.Entry income=new Ledger.Entry("income-"+event,owner,LocalDate.of(2028,2,1),Ledger.Kind.INCOME,cents,"receipt-"+event);
         if(!business.recordReceipt(new Task71Store.Receipt(event,"batch-income-"+event,plan,income,cents)))throw new AssertionError("receipt did not commit "+event);
+    }
+
+    private void checkPlanBalance(Task71Store.Balance b,long planned,long received,long pending) {
+        stream.append("TASK66_BALANCE plan=").append(b.plannedLedgerId).append(" planned=").append(b.plannedCents)
+            .append(" received=").append(b.receivedCents).append(" expired=").append(b.expiredCents)
+            .append(" pending=").append(b.pendingCents).append('\n');
+        need(b.plannedCents==planned && b.receivedCents==received && b.expiredCents==0 && b.pendingCents==pending,
+                "exact settlement balance for "+b.plannedLedgerId);
     }
 
     private static Task71Store.Balance findBalance(List<Task71Store.Balance> balances,String id) {

@@ -21,8 +21,8 @@ permissions:
 # github.sha, not a self-referential hash of this workflow commit.
 env:
   AUTHORIZED_REPOSITORY: supercubegame/todo-pocket-android
-  AUTHORIZED_PARENT: aee5611e896848e754a9ecbdf62700aa3fcf9202
-  AUTHORIZED_BASE_TREE: 9fc953a96ba71f41d2505cc0ac85c139181f948e
+  AUTHORIZED_PARENT: 44acad5fa9801dbb5d8eba433f450c67423fa566
+  AUTHORIZED_BASE_TREE: 5c8f325021319df9b0e995a2f4a2146e9105dd6b
   ROUTE_BRANCH: candidate/task0951-device
   GRADLE_VERSION: '8.9'
   SDK_PLATFORM: '35'
@@ -65,6 +65,8 @@ jobs:
             --expected-ref "$GITHUB_REF" \
             --repository "$GITHUB_REPOSITORY" \
             | tee "$RUNNER_TEMP/task0951-pair/preflight.json"
+      - name: Check runner argument handoff before Gradle
+        run: python3 tools/verify_task0951_device_contract.py
       - name: Host wiring and controlled real-worker rehearsal
         run: TASK0951_EXECUTOR="$GITHUB_WORKSPACE/tools/task0951_postbuild_lane.py" PYTHONDONTWRITEBYTECODE=1 python3 tools/task0951_review_orchestrator.py selftest --out "$RUNNER_TEMP/task0951-selftest"
       - name: Build exactly once and seal one portable app/test pair

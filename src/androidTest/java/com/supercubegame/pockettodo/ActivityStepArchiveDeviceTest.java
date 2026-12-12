@@ -38,6 +38,7 @@ public final class ActivityStepArchiveDeviceTest extends Instrumentation {
     private static final String ROOT_NAME = "task0951-device";
     private static final long BUDGET = 64L * 1024L * 1024L;
     private final StringBuilder stream = new StringBuilder();
+    private Bundle launchArguments;
     private int assertions;
 
     private static final class Fixture implements AutoCloseable {
@@ -66,6 +67,7 @@ public final class ActivityStepArchiveDeviceTest extends Instrumentation {
     }
 
     @Override public void onCreate(Bundle args) {
+        launchArguments = args == null ? new Bundle() : new Bundle(args);
         super.onCreate(args);
         start();
     }
@@ -93,6 +95,11 @@ public final class ActivityStepArchiveDeviceTest extends Instrumentation {
         catch (Throwable error) {
             stream.append("TASK0951_CASE id=").append(id).append(" result=FAIL failure=")
                 .append(error.getClass().getSimpleName()).append("\n");
+            StringWriter detail = new StringWriter();
+            error.printStackTrace(new PrintWriter(detail));
+            for (String line : detail.toString().split("\\r?\\n")) {
+                stream.append("TASK0951_DIAGNOSTIC ").append(id).append(" ").append(line).append("\n");
+            }
             return false;
         }
     }
@@ -102,7 +109,7 @@ public final class ActivityStepArchiveDeviceTest extends Instrumentation {
         all &= oneCase("reject_missing_media_preserves_target", () -> rejectDamaged(context, false));
         all &= oneCase("reject_corrupt_media_preserves_target", () -> rejectDamaged(context, true));
         all &= oneCase("reject_stale_target_after_prepare", () -> rejectStale(context));
-        Bundle args = getArguments();
+        Bundle args = launchArguments;
         String commit = args == null ? null : args.getString("task0951SourceCommit", "UNBOUND");
         String tree = args == null ? null : args.getString("task0951SourceTree", "UNBOUND");
         String run = args == null ? null : args.getString("task0951RunId", "UNBOUND");

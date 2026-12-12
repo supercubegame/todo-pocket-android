@@ -43,3 +43,18 @@ if "providers.gradleProperty('pocketStepArchiveRunner').orElse('false').get() ==
 if 'TASK0951_RECEIPT cases=4 assertions=' not in runner:
     raise SystemExit('receipt contract missing')
 print('TASK0951_DEVICE_CONTRACT 25 PASS OPTIN_RUNNER_SCHEMA2_REAL_APIS_ISOLATED_CASES_HASHED_RECEIPT_DEFAULTS_PRESERVED')
+
+# Narrow source regression for the exact SDK35 failure in Actions 48936976329.
+# This does NOT type-check against android.jar; the one hosted Gradle build does.
+import re
+def check_handoff(text):
+    if re.search(r"\bgetArguments\s*\(", text):
+        raise ValueError("platform Instrumentation has no getArguments()")
+    required = ["void onCreate(Bundle args)",
+                "launchArguments = args == null ? new Bundle() : new Bundle(args);",
+                "start();", "Bundle args = launchArguments;"]
+    positions = [text.index(x) for x in required]
+    if positions != sorted(positions):
+        raise ValueError("capture runner arguments before start")
+check_handoff(runner)
+print("TASK0951_ARGUMENT_HANDOFF PASS SOURCE_ONLY")

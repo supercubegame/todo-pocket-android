@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 AUTHORIZED_REPOSITORY = "supercubegame/todo-pocket-android"
-AUTHORIZED_PARENT = "aee5611e896848e754a9ecbdf62700aa3fcf9202"
-AUTHORIZED_BASE_TREE = "9fc953a96ba71f41d2505cc0ac85c139181f948e"
+AUTHORIZED_PARENT = "44acad5fa9801dbb5d8eba433f450c67423fa566"
+AUTHORIZED_BASE_TREE = "5c8f325021319df9b0e995a2f4a2146e9105dd6b"
 ROUTE_BRANCH = "candidate/task0951-device"
 GRADLE = "8.9"
 PROPERTY = "-PpocketStepArchiveRunner=true"
@@ -269,7 +269,10 @@ def worker(pair_path: Path, out: Path, serial: str, api: int, runner_scope_id: s
         before = device_identity(serial, api, transport, runner_scope_id)
         write_json(out / "device-identity-before.json", before)
         adbexec = executor.AdbExecutor(serial, transport=transport) if transport else executor.AdbExecutor(serial)
-        adbexec.install(pair, out)
+        # Resolve only the invocation view. Never rewrite the signed-by-digest receipt.
+        install_inputs = {role: {"path": str((pair_path.parent / pair[role]["path"]).resolve())}
+                          for role in ("app", "test")}
+        adbexec.install(install_inputs, out)
         got = adbexec.installed_pair(pair, out)
         if got.get("app") != pair["app"]["sha256"] or got.get("test") != pair["test"]["sha256"]:
             fail("installed APK pair differs from portable pair")
@@ -370,7 +373,11 @@ class ControlledBinaryAdb:
         elif args[:3] == ["shell", "getprop", "sys.boot_completed"]: stdout = "1\n"
         elif args[:3] == ["shell", "getprop", "dev.bootcomplete"]: stdout = "1\n"
         elif args[:3] == ["shell", "getprop", "ro.boot.qemu.avd_name"]: stdout = f"controlled-api{self.api}\n"
-        elif args[:2] == ["install", "-r"]: stdout = "Success\n"
+        elif args[:2] == ["install", "-r"]:
+            apk = Path(args[-1]); wanted = (self.pair_dir / apk.name).resolve()
+            if not apk.is_file() or apk.resolve() != wanted:
+                fail(f"ADB install input not present at sealed artifact path: {apk}")
+            stdout = "Success\n"
         elif args[:3] == ["shell", "pm", "path"]:
             pkg = args[3]; stdout = f"package:/data/app/{pkg}/base.apk\n"
         elif args[:1] == ["pull"]:

@@ -24,7 +24,7 @@ jobs:
         run: |
           set -eu
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = 67932888273b6ff369e7186b527108b46bbbb385
+          test "$(git show -s --format=%P HEAD)" = c6513c8338a238d9314f3b7b37109c3955a3b24e
           git diff --exit-code HEAD^ HEAD -- src build.gradle settings.gradle tools/task0951_postbuild_lane.py
           gh api repos/supercubegame/todo-pocket-android/actions/artifacts/16606893839/zip > "$RUNNER_TEMP/original.zip"
           python3 tools/task0951_reuse.py unpack "$RUNNER_TEMP/original.zip"
@@ -32,6 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/worker-${{ matrix.api }}"; mkdir -p "$d"
+          (set -e; sudo apt-get update && sudo apt-get install -y --no-install-recommends libpulse0 && dpkg-query -W libpulse0) 2>&1 | tee "$d/emulator-packages.log"
           bash tools/task0951_prepare_emulator.sh 2>&1 | tee "$d/emulator-setup.log"
       - name: Check KVM as the runner user before boot
         run: |

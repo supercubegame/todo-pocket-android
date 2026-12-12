@@ -437,6 +437,19 @@ public final class AppDatabase extends SQLiteOpenHelper {
         });
     }
     public synchronized void addApplication(long id,String name,String packageName){Ledger.positive(id);String clean=text(name);if(packageName==null||(!packageName.isEmpty()&&!packageName.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")))throw new IllegalArgumentException("应用包名无效");tx(db->{db.execSQL("INSERT INTO applications VALUES(?,?,?)",new Object[]{id,clean,packageName});bump(db);return null;});}
+    /** Opt-in stable-step writer bridge. Default/legacy databases retain old APIs. */
+    public synchronized ActivityStepStore.OrderSnapshot readActivityStepOrder(long activity){
+        return ActivityStepStore.readOrder(getReadableDatabase(),activity);
+    }
+    public synchronized ActivityStepStore.ReorderResult reorderActivitySteps(ActivityStepStore.OrderSnapshot observed,int from,int to){
+        return ActivityStepStore.reorderAndProject(getWritableDatabase(),observed,from,to);
+    }
+    public synchronized boolean renameActivityStep(long activity,String stepId,String title){
+        return ActivityStepStore.renameAndProject(getWritableDatabase(),activity,stepId,title);
+    }
+    public synchronized boolean completeActivityStep(long activity,String stepId,boolean completed){
+        return ActivityStepStore.completeAndProject(getWritableDatabase(),activity,stepId,completed);
+    }
     public synchronized void addActivity(long id,long category,long application,String title){Ledger.positive(id);Ledger.positive(category);if(application<0)throw new IllegalArgumentException("应用标识无效");String clean=text(title);tx(db->{exists(db,"categories",category);if(application!=0)exists(db,"applications",application);db.execSQL("INSERT INTO activities(id,category_id,application_id,title) VALUES(?,?,?,?)",new Object[]{id,category,application==0?null:application,clean});bump(db);return null;});}
     /** A structure-only activity template. Nothing is persisted by preview; the ticket is not a backup format. */
     public static final class ActivityTemplatePlan implements AutoCloseable {
@@ -485,7 +498,8 @@ public final class AppDatabase extends SQLiteOpenHelper {
             return tx(db->{if(!Arrays.equals(plan.before,noteDeletionState(db)))throw new IllegalStateException("本机内容已变化，请重新预览");
                 long id,prev=revision(db),next=Math.incrementExact(prev);try(Cursor c=db.rawQuery("SELECT MAX(id) FROM activities",null)){require(c.moveToFirst()&&!c.isNull(0),"源活动不存在");id=Math.incrementExact(c.getLong(0));}Ledger.positive(id);
                 db.execSQL("INSERT INTO activities(id,category_id,application_id,title,archived) VALUES(?,?,?,?,0)",new Object[]{id,plan.categoryId,plan.applicationId==0?null:Long.valueOf(plan.applicationId),clean});
-                for(int i=0;i<plan.paths.size();i++)db.execSQL("INSERT INTO paths(activity_id,position,text) VALUES(?,?,?)",new Object[]{id,i,plan.paths.get(i)});
+                if(ActivityStepStore.installed(db)) ActivityStepStore.copyTemplateAndProjectInTransaction(db,plan.sourceId,id);
+                else for(int i=0;i<plan.paths.size();i++)db.execSQL("INSERT INTO paths(activity_id,position,text) VALUES(?,?,?)",new Object[]{id,i,plan.paths.get(i)});
                 for(int i=0;i<plan.tags.size();i++)db.execSQL("INSERT INTO tags(activity_id,position,text) VALUES(?,?,?)",new Object[]{id,i,plan.tags.get(i)});
                 if(bump(db)!=next||revision(db)!=next)throw new IllegalStateException("创建修订不一致，已拒绝提交");
                 try(Cursor c=db.rawQuery("SELECT category_id,application_id,title,archived FROM activities WHERE id=?",new String[]{Long.toString(id)})){
@@ -711,6 +725,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
         if(plan.terminal||plan.session!=restoreSession){plan.close();throw new IllegalStateException("编辑已取消、使用或失效");}
         plan.terminal=true;
         try{
+            if(!plan.tags && ActivityStepStore.installed(plan.connection))throw new IllegalStateException("已启用稳定步骤，旧文本编辑拒绝猜测同名步骤");
             if(input==null)throw new IllegalArgumentException("缺少有序内容");
             List<String> clean=new ArrayList<>();
             for(String value:input){String s=text(value);if(!plan.tags||!clean.contains(s))clean.add(s);}
@@ -900,7 +915,10 @@ public final class AppDatabase extends SQLiteOpenHelper {
 
     private void orderedStrings(String table,long activity,List<String> values,boolean deduplicate){if(values==null)throw new IllegalArgumentException("缺少有序内容");List<String> clean=new ArrayList<>();for(String value:values){String s=text(value);if(!deduplicate||!clean.contains(s))clean.add(s);}tx(db->{exists(db,"activities",activity);db.delete(table,"activity_id=?",new String[]{Long.toString(activity)});for(int i=0;i<clean.size();i++)db.execSQL("INSERT INTO "+table+" VALUES(?,?,?)",new Object[]{activity,i,clean.get(i)});bump(db);return null;});}
     private List<String> orderedStrings(String table,long activity){SQLiteDatabase db=getReadableDatabase();exists(db,"activities",activity);List<String> out=new ArrayList<>();try(Cursor c=db.rawQuery("SELECT text FROM "+table+" WHERE activity_id=? ORDER BY position",new String[]{Long.toString(activity)})){while(c.moveToNext())out.add(c.getString(0));}return Collections.unmodifiableList(out);}
-    public synchronized void savePath(long activity,List<String> steps){orderedStrings("paths",activity,steps,false);}
+    public synchronized void savePath(long activity,List<String> steps){
+        if(ActivityStepStore.installed(getReadableDatabase()))throw new IllegalStateException("已启用稳定步骤，请使用稳定步骤 ID API");
+        orderedStrings("paths",activity,steps,false);
+    }
     public synchronized List<String> path(long activity){return orderedStrings("paths",activity);}
     public synchronized void saveTags(long activity,List<String> tags){orderedStrings("tags",activity,tags,true);}
     public synchronized List<String> tags(long activity){return orderedStrings("tags",activity);}
@@ -1805,10 +1823,191 @@ public final class AppDatabase extends SQLiteOpenHelper {
         }finally{stage.endTransaction();}success=true;return stage;
         }catch(IOException|RuntimeException e){throw new IllegalArgumentException("备份状态校验失败",e);}finally{if(!success)stage.close();}
     }
+    /**
+     * The frozen paths-only backup wire cannot carry opt-in activity_steps.
+     * Refuse before encoding or publishing any state when that candidate table is
+     * installed; a future step-aware archive adapter must clear this guard only
+     * after it preserves IDs/order/completion and validates media as one unit.
+     */
+    private void rejectPathsOnlyStepBackup(){
+        if(ActivityStepStore.installed(getReadableDatabase()))
+            throw new IllegalStateException("已启用稳定步骤，旧 paths-only 备份拒绝执行");
+    }
+    private void requireActivityStepArchiveMode() {
+        require(schema3 == null && schema4 == null,
+            "活动步骤全归档候选仅支持普通 schema-2 数据库");
+        require(ActivityStepStore.installed(getReadableDatabase()),
+            "必须先显式安装活动步骤归档候选");
+    }
+    private static boolean nonemptyBusiness(SQLiteDatabase db) {
+        for (String table : SNAPSHOT_TABLES) {
+            try (Cursor c = db.rawQuery("SELECT count(*) FROM " + table, null)) {
+                if (c.moveToFirst() && c.getLong(0) > 0 && !table.equals("revision")) return true;
+            }
+        }
+        return false;
+    }
+    private static long revisionValue(SQLiteDatabase db) {
+        try (Cursor c = db.rawQuery("SELECT value FROM revision WHERE id=1", null)) {
+            require(c.moveToFirst() && !c.isNull(0) && c.getLong(0) >= 0, "数据库缺少修订信息");
+            return c.getLong(0);
+        }
+    }
+    private static ActivityStepFullArchive.Decoded fullArchive(BackupArchive.Snapshot snapshot)
+        throws IOException {
+        if (snapshot == null) throw new IOException("缺少归档暂存");
+        return ActivityStepFullArchive.decode(snapshot.state());
+    }
+    private static void validateActivityStepCandidate(SQLiteDatabase ordinary,
+                                                       ActivityStepFullArchive.Decoded full,
+                                                       BackupArchive.Snapshot snapshot)
+        throws IOException {
+        require(nonemptyBusiness(ordinary), "全归档候选拒绝空的业务状态");
+        require(full.steps.revision == revisionValue(ordinary), "步骤修订与业务状态不一致");
+        ActivityStepStore.validateBackupProjection(ordinary, full.steps);
+        validateFiles(ordinary, snapshot);
+    }
+
+    /**
+     * Real opt-in full archive writer. The default export path remains
+     * paths-only and is still fail-closed once activity_steps is installed.
+     */
+    public synchronized void exportActivityStepArchive(Path destination, MediaRepository media)
+        throws IOException {
+        requireActivityStepArchiveMode();
+        if (destination == null || media == null) throw new IllegalArgumentException("缺少归档或媒体仓库");
+        SQLiteDatabase db = getWritableDatabase();
+        byte[] ordinary; ActivityStepBackupCodec.State steps;
+        db.beginTransactionNonExclusive();
+        try {
+            require(nonemptyBusiness(db), "全归档候选拒绝空的工作数据库");
+            steps = ActivityStepStore.readBackupState(db);
+            ordinary = encodeState(db);
+            require(steps.revision == revisionValue(db), "步骤修订与业务状态不一致");
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+        try (SQLiteDatabase candidate = candidate(ordinary)) {
+            ActivityStepStore.validateBackupProjection(candidate, steps);
+            Map<String,Long> registry = registeredMedia(candidate);
+            for (Map.Entry<String,Long> item : registry.entrySet()) {
+                media.verify(item.getKey());
+                if (Files.size(media.path(item.getKey())) != item.getValue())
+                    throw new IOException("媒体登记大小不一致");
+            }
+            byte[] envelope = ActivityStepFullArchive.encode(ordinary, steps);
+            BackupArchive.write(destination, envelope, registry.keySet(), media);
+        }
+    }
+
+    /** Single-use preview containing frozen ordinary and stable-step bytes. */
+    public static final class ActivityStepRestorePlan implements AutoCloseable {
+        private final AppDatabase owner; private final Object session;
+        private final BackupArchive.Snapshot snapshot;
+        private final byte[] before, beforeSteps, expected, expectedSteps;
+        private boolean terminal;
+        private ActivityStepRestorePlan(AppDatabase owner, BackupArchive.Snapshot snapshot,
+                                        byte[] before, byte[] beforeSteps,
+                                        byte[] expected, byte[] expectedSteps) {
+            this.owner = owner; this.session = owner.restoreSession; this.snapshot = snapshot;
+            this.before = before.clone(); this.beforeSteps = beforeSteps.clone();
+            this.expected = expected.clone(); this.expectedSteps = expectedSteps.clone();
+        }
+        @Override public void close() throws IOException {
+            synchronized (owner) { terminal = true; snapshot.close(); }
+        }
+    }
+
+    /** Stages/validates a full envelope and performs no live DB/media writes. */
+    public synchronized ActivityStepRestorePlan prepareActivityStepArchiveRestore(
+        Path archive, Path stagingRoot, long byteBudget) throws IOException {
+        requireActivityStepArchiveMode();
+        SQLiteDatabase live = getWritableDatabase();
+        if (live.inTransaction()) throw new IllegalStateException("恢复拒绝外层事务");
+        BackupArchive.Snapshot snapshot = BackupArchive.read(archive, stagingRoot, byteBudget);
+        boolean success = false;
+        try (SQLiteDatabase ordinary = candidate(fullArchive(snapshot).businessState)) {
+            ActivityStepFullArchive.Decoded full = fullArchive(snapshot);
+            validateActivityStepCandidate(ordinary, full, snapshot);
+            byte[] before; ActivityStepBackupCodec.State currentSteps;
+            live.beginTransactionNonExclusive();
+            try {
+                require(nonemptyBusiness(live), "全归档候选拒绝空的工作数据库");
+                before = encodeState(live);
+                currentSteps = ActivityStepStore.readBackupState(live);
+                live.setTransactionSuccessful();
+            } finally { live.endTransaction(); }
+            ActivityStepRestorePlan plan = new ActivityStepRestorePlan(this, snapshot,
+                before, ActivityStepBackupCodec.encode(currentSteps),
+                full.businessState, full.stepState);
+            success = true; return plan;
+        } finally { if (!success) snapshot.close(); }
+    }
+
+    private static void unchangedActivityStepRestore(SQLiteDatabase db, ActivityStepRestorePlan plan) {
+        require(Arrays.equals(encodeState(db), plan.before), "本机数据已变化，请重新预览恢复");
+        require(Arrays.equals(ActivityStepBackupCodec.encode(ActivityStepStore.readBackupState(db)), plan.beforeSteps),
+            "步骤数据已变化，请重新预览恢复");
+        require(nonemptyBusiness(db), "恢复目标已为空，拒绝替换");
+    }
+
+    /**
+     * Publishes every referenced blob through MediaRepository before one
+     * transaction replaces all ordinary rows, activity_steps, and paths.
+     */
+    public synchronized void confirmActivityStepArchiveRestore(
+        ActivityStepRestorePlan plan, MediaRepository media) throws IOException {
+        requireActivityStepArchiveMode();
+        if (plan == null || plan.owner != this || plan.session != restoreSession)
+            throw new IllegalArgumentException("恢复预览不属于当前数据库");
+        if (plan.terminal) throw new IllegalStateException("恢复预览已失效");
+        plan.terminal = true;
+        try (BackupArchive.Snapshot snapshot = plan.snapshot;
+             SQLiteDatabase ordinary = candidate(plan.expected)) {
+            if (media == null) throw new IllegalArgumentException("缺少恢复媒体仓库");
+            ActivityStepFullArchive.Decoded full = fullArchive(snapshot);
+            require(Arrays.equals(full.businessState, plan.expected) &&
+                    Arrays.equals(full.stepState, plan.expectedSteps), "归档暂存已变化");
+            validateActivityStepCandidate(ordinary, full, snapshot);
+            SQLiteDatabase live = getWritableDatabase();
+            live.beginTransactionNonExclusive();
+            try { unchangedActivityStepRestore(live, plan); live.setTransactionSuccessful(); }
+            finally { live.endTransaction(); }
+            Map<String,Long> registry = registeredMedia(ordinary);
+            Map<String,Path> files = snapshot.assets();
+            for (Map.Entry<String,Long> item : registry.entrySet()) {
+                Path staged = files.get(item.getKey());
+                if (staged == null || Files.size(staged) != item.getValue())
+                    throw new IOException("媒体暂存与业务引用不一致");
+                try (InputStream in = Files.newInputStream(staged, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+                    if (!item.getKey().equals(media.copy(in))) throw new IOException("恢复媒体摘要不一致");
+                }
+                media.verify(item.getKey());
+                if (Files.size(media.path(item.getKey())) != item.getValue())
+                    throw new IOException("恢复媒体回读大小不一致");
+            }
+            // No live DB mutation occurs before this point. The transaction also
+            // repeats the stale check, closing the preview/commit TOCTOU window.
+            tx(db -> {
+                unchangedActivityStepRestore(db, plan);
+                deleteRows(db); copyRows(ordinary, db);
+                ActivityStepStore.replaceBackupStateInTransaction(db, full.steps);
+                require(Arrays.equals(encodeState(db), plan.expected), "恢复事务普通状态回读不一致");
+                require(Arrays.equals(ActivityStepBackupCodec.encode(ActivityStepStore.readBackupState(db)), plan.expectedSteps),
+                    "恢复事务步骤状态回读不一致");
+                return null;
+            });
+        }
+    }
+
     /** One consistent transaction, including revision/journals and insertion-based note order. */
-    public synchronized byte[] exportState(){if(schema4!=null)return schema4.exportState();if(schema3!=null)return schema3.exportState();return tx(db->{byte[] state=encodeState(db);try(SQLiteDatabase ignored=candidate(state)){return state;}});}
+    public synchronized byte[] exportState(){
+        rejectPathsOnlyStepBackup();
+        if(schema4!=null)return schema4.exportState();if(schema3!=null)return schema3.exportState();
+        return tx(db->{byte[] state=encodeState(db);try(SQLiteDatabase ignored=candidate(state)){return state;}});
+    }
     private static Map<String,Long> registeredMedia(SQLiteDatabase db){Map<String,Long> out=new LinkedHashMap<>();try(Cursor c=db.rawQuery("SELECT id,bytes FROM media ORDER BY id",null)){while(c.moveToNext())out.put(c.getString(0),c.getLong(1));}return out;}
     public synchronized void exportBackup(Path destination,MediaRepository media)throws IOException{
+        rejectPathsOnlyStepBackup();
         if(schema4!=null){schema4.exportBackup(destination,media);return;}
         if(schema3!=null){schema3.exportBackup(destination,media);return;}
         if(media==null)throw new IllegalArgumentException("媒体仓库不能为空");byte[] state=exportState();
@@ -1830,6 +2029,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
      * This is logical atomicity, not power-loss durability or an undo-restore feature.
      */
     public synchronized void restoreBackup(Path archive,Path stagingRoot,long byteBudget,MediaRepository media)throws IOException{
+        rejectPathsOnlyStepBackup();
         if(schema3!=null||schema4!=null){try(RestorePlan plan=prepareRestore(archive,stagingRoot,byteBudget)){confirmRestore(plan,media);}return;}
         if(media==null)throw new IllegalArgumentException("媒体仓库不能为空");
         try(BackupArchive.Snapshot snapshot=BackupArchive.read(archive,stagingRoot,byteBudget);SQLiteDatabase staged=candidate(snapshot.state())){
@@ -1940,6 +2140,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
      * Later source-file changes cannot substitute a different backup after consent.
      */
     public synchronized RestorePlan prepareRestore(Path archive,Path stagingRoot,long byteBudget)throws IOException{
+        rejectPathsOnlyStepBackup();
         if(schema4!=null)return new RestorePlan(this,schema4.prepareRestore(archive,stagingRoot,byteBudget));
         if(schema3!=null)return new RestorePlan(this,schema3.prepareRestore(archive,stagingRoot,byteBudget));
         BackupArchive.Snapshot snapshot=BackupArchive.read(archive,stagingRoot,byteBudget);boolean success=false;
@@ -1969,6 +2170,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
         confirmRestoreInternal(plan,media,null);forgetRestoreUndo();
     }
     private void confirmRestoreInternal(RestorePlan plan,MediaRepository media,RestoreUndo undo)throws IOException{
+        rejectPathsOnlyStepBackup();
         if(plan==null||plan.owner!=this)throw new IllegalArgumentException("恢复预览不属于当前数据库");
         if(plan.terminal||plan.session!=restoreSession)throw new IllegalStateException("恢复预览已取消、使用或失效，请重新预览");
         plan.terminal=true;

@@ -132,8 +132,9 @@ public final class Task66SavedViewRepository extends SQLiteOpenHelper {
                 "SELECT view_id,category_id,outstanding_only FROM saved_views WHERE view_id=? AND removed=0",
                 new String[]{Long.toString(viewId)})) {
             if(!c.moveToFirst()) throw new IllegalArgumentException("Saved view not found or removed");
+            SavedView row = new SavedView(c.getLong(0),c.getLong(1),c.getInt(2)!=0);
             if(c.moveToNext()) throw new IllegalStateException("Saved view ID is not unique");
-            return new SavedView(c.getLong(0),c.getLong(1),c.getInt(2)!=0);
+            return row;
         }
     }
 

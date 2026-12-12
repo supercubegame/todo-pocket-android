@@ -267,13 +267,34 @@ public final class Task66SavedViewRepositoryInstrumentation extends Instrumentat
         ByteArrayOutputStream out=new ByteArrayOutputStream();
         for(String table:new String[]{"revision","categories","activities","batches","ledger","rebate_allocations"}) {
             try(Cursor c=d.rawQuery("SELECT * FROM "+table+" ORDER BY rowid",null)) {
-                write(out,table);while(c.moveToNext())for(int i=0;i<c.getColumnCount();i++)write(out,String.valueOf(c.getString(i)));
+                field(out, 84, table.getBytes(StandardCharsets.UTF_8));
+                while(c.moveToNext()) {
+                    out.write(82);
+                    for(int i=0;i<c.getColumnCount();i++)writeCell(out,c,i);
+                }
             }
         }
         return out.toByteArray();
     }
 
-    private static void write(ByteArrayOutputStream out,String s) { byte[] b=s.getBytes(StandardCharsets.UTF_8);out.write(b,0,b.length);out.write(0); }
+    private static void field(ByteArrayOutputStream out,int type,byte[] b) {
+        out.write(type); int n=b.length;
+        for(int shift=24;shift>=0;shift-=8) out.write(n >>> shift);
+        out.write(b,0,n);
+    }
+    private static void writeCell(ByteArrayOutputStream out,Cursor c,int i) {
+        int t=c.getType(i); byte[] b;
+        switch(t) {
+            case Cursor.FIELD_TYPE_NULL: b=new byte[0];break;
+            case Cursor.FIELD_TYPE_INTEGER: b=java.nio.ByteBuffer.allocate(8).putLong(c.getLong(i)).array();break;
+            case Cursor.FIELD_TYPE_FLOAT: b=java.nio.ByteBuffer.allocate(8).putLong(Double.doubleToRawLongBits(c.getDouble(i))).array();break;
+            case Cursor.FIELD_TYPE_STRING: b=c.getString(i).getBytes(StandardCharsets.UTF_8);break;
+            case Cursor.FIELD_TYPE_BLOB: b=c.getBlob(i);break;
+            default: throw new AssertionError("unknown SQLite type: "+t);
+        }
+        field(out,t,b);
+    }
+
 
     /**
      * Test-only entry used by Task6466UnifiedInstrumentation.  It deliberately

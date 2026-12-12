@@ -69,7 +69,7 @@ final class Task64InputConnectionChecks {
         field.checkpointCommitted();
         int selectionStart = Selection.getSelectionStart(editable);
         int selectionEnd = Selection.getSelectionEnd(editable);
-        SpanSnapshot beforeRun = oneNonSelectionSpan(editable);
+        SpanSnapshot beforeRun = oneCommittedSpan(editable,bold,log,"before");
         need(connection.setComposingText("拼音", 1), "over-limit provisional composition refused");
         need("abc拼音".contentEquals(field.getText()), "provisional composition unexpectedly truncated");
         // Commit would create four clusters. The adapter must consume the
@@ -80,7 +80,7 @@ final class Task64InputConnectionChecks {
         need(selectionStart == Selection.getSelectionStart(field.getText())
                         && selectionEnd == Selection.getSelectionEnd(field.getText()),
                 "commit refusal changed selection");
-        SpanSnapshot afterRun = oneNonSelectionSpan(field.getText());
+        SpanSnapshot afterRun = oneCommittedSpan(field.getText(),bold,log,"after");
         need(beforeRun.sameIdentityAndRange(afterRun),
                 "commit refusal changed existing style run");
         log.append("TASK64_INPUT_MEASURE case=over_limit_commit graphemes=")
@@ -99,7 +99,7 @@ final class Task64InputConnectionChecks {
         field.setSelection(2);
         need(field.pasteSynthetic(fixture), "synthetic paste refused");
         need("ab文".contentEquals(field.getText()), "synthetic paste text mismatch");
-        need(nonSelectionSpans(field.getText()).isEmpty(),
+        need(contentSpans(field.getText(),log,"paste").isEmpty(),
                 "synthetic paste imported style/image/URL metadata");
         log.append("TASK64_INPUT_MEASURE case=synthetic_styled_paste graphemes=")
                 .append(GraphemeCount.count(field.getText())).append(" selection=")
@@ -149,16 +149,20 @@ final class Task64InputConnectionChecks {
         log.append("TASK64_INPUT_SCOPE target_activity_context=true test_driven_input_connection=true third_party_chinese_ime_ui=false genuine_ime_ui=false system_clipboard_read=false PASS\n");
     }
 
-    private static SpanSnapshot oneNonSelectionSpan(Spanned text) {
-        List<SpanSnapshot> spans = nonSelectionSpans(text);
-        need(spans.size() == 1, "expected exactly one committed style run");
+    private static SpanSnapshot oneCommittedSpan(Spanned text,StyleSpan expected,StringBuilder log,String phase) {
+        List<SpanSnapshot> spans=contentSpans(text,log,phase);
+        need(spans.size()==1 && spans.get(0).object==expected && spans.get(0).start==0 && spans.get(0).end==3
+                && spans.get(0).flags==Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,"committed bold span identity/range/flags: "+phase+" count="+spans.size());
         return spans.get(0);
     }
-
-    private static List<SpanSnapshot> nonSelectionSpans(Spanned text) {
-        ArrayList<SpanSnapshot> out = new ArrayList<>();
-        for (Object object : text.getSpans(0, text.length(), Object.class)) {
-            if (object == Selection.SELECTION_START || object == Selection.SELECTION_END) continue;
+    private static List<SpanSnapshot> contentSpans(Spanned text,StringBuilder log,String phase) {
+        ArrayList<SpanSnapshot> out=new ArrayList<>();
+        for(Object object:text.getSpans(0,text.length(),Object.class)) {
+            boolean content=object instanceof android.text.style.CharacterStyle || object instanceof android.text.style.ParagraphStyle || object instanceof android.text.Annotation;
+            log.append("TASK64_SPAN phase=").append(phase).append(" class=").append(object.getClass().getName())
+                .append(" range=").append(text.getSpanStart(object)).append(":").append(text.getSpanEnd(object))
+                .append(" flags=").append(text.getSpanFlags(object)).append(" content=").append(content).append('\n');
+            if(!content) continue;
             out.add(new SpanSnapshot(object, text.getSpanStart(object), text.getSpanEnd(object),
                     text.getSpanFlags(object)));
         }

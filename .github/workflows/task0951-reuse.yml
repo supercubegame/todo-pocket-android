@@ -1,0 +1,80 @@
+name: '#09/#51 device-only replay of sealed pair'
+on:
+  push:
+    branches: [candidate/task0951-device-reuse]
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  device:
+    if: github.repository == 'supercubegame/todo-pocket-android' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix: {api: [26, 34]}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {fetch-depth: 2, persist-credentials: false}
+      - name: Verify source and original archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = 31db6bfe5af922f57af97037f9fd8d9ec0bd5199
+          git diff --exit-code HEAD^ HEAD -- src build.gradle settings.gradle tools/task0951_postbuild_lane.py
+          gh api repos/supercubegame/todo-pocket-android/actions/artifacts/16606893839/zip > "$RUNNER_TEMP/original.zip"
+          python3 tools/task0951_reuse.py unpack "$RUNNER_TEMP/original.zip"
+      - name: Check KVM as the runner user before boot
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/worker-${{ matrix.api }}"; mkdir -p "$d"
+          stat /dev/kvm > "$d/kvm-stat.log" 2>&1
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          rc=0; "$ANDROID_HOME/emulator/emulator" -accel-check > "$d/accel.log" 2>&1 || rc=$?
+          echo "$rc" > "$d/accel.rc"; cat "$d/accel.log"
+          python3 tools/task0951_reuse.py accel "$d/accel.rc" "$d/accel.log"
+      - uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          emulator-port: 5554
+          emulator-boot-timeout: 300
+          disable-linux-hw-accel: 'false'
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on
+          script: python3 tools/task0951_reuse.py worker ${{ matrix.api }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: worker-${{ matrix.api }}
+          path: ${{ runner.temp }}/worker-${{ matrix.api }}/
+  report:
+    needs: device
+    if: always() && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: worker-*
+          path: ${{ runner.temp }}/collected
+      - name: Verify original archive and independently replay each lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api repos/supercubegame/todo-pocket-android/actions/artifacts/16606893839/zip > "$RUNNER_TEMP/original.zip"
+          python3 tools/task0951_reuse.py unpack "$RUNNER_TEMP/original.zip"
+          python3 tools/task0951_reuse.py report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: reuse-report
+          path: ${{ runner.temp }}/reuse-report.json

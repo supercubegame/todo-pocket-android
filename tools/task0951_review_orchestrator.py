@@ -255,7 +255,7 @@ def device_identity(serial: str, api: int, transport: Callable | None = None,
 
 def worker(pair_path: Path, out: Path, serial: str, api: int, runner_scope_id: str,
            runner: str = RUNNER, transport: Callable | None = None,
-           manifest_fn: Callable | None = None) -> dict[str, Any]:
+           manifest_fn: Callable | None = None, execution_id: str | None = None) -> dict[str, Any]:
     executor = import_executor()
     out.mkdir(parents=True, exist_ok=True)
     result: dict[str, Any] = {"schema": "TASK0951_REVIEW_WORKER_V2", "api": api,
@@ -278,11 +278,12 @@ def worker(pair_path: Path, out: Path, serial: str, api: int, runner_scope_id: s
         if got.get("app") != pair["app"]["sha256"] or got.get("test") != pair["test"]["sha256"]:
             fail("installed APK pair differs from portable pair")
         attempt = 1
-        raw = adbexec.run_once(runner, pair, api, attempt)
+        nonce = execution_id or pair["run_id"]
+        raw = adbexec.run_once(runner, dict(pair, run_id=nonce), api, attempt)
         raw_path.write_text(raw)
         result.update({"runner_invocations": adbexec.invocations, "qemu": adbexec.qemu,
-                       "nonce": pair["run_id"], "attempt": attempt})
-        rows = executor.parse_receipt(raw, "ANDROID", api, pair["source"], adbexec.qemu, pair["run_id"], attempt)
+                       "nonce": nonce, "attempt": attempt})
+        rows = executor.parse_receipt(raw, "ANDROID", api, pair["source"], adbexec.qemu, nonce, attempt)
         executor.validate_cases(rows, "ANDROID", executor.expected_fixture(), strict_fixture=False)
         after = device_identity(serial, api, transport, runner_scope_id)
         write_json(out / "device-identity-after.json", after)

@@ -24,10 +24,15 @@ jobs:
         run: |
           set -eu
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = 31db6bfe5af922f57af97037f9fd8d9ec0bd5199
+          test "$(git show -s --format=%P HEAD)" = 67932888273b6ff369e7186b527108b46bbbb385
           git diff --exit-code HEAD^ HEAD -- src build.gradle settings.gradle tools/task0951_postbuild_lane.py
           gh api repos/supercubegame/todo-pocket-android/actions/artifacts/16606893839/zip > "$RUNNER_TEMP/original.zip"
           python3 tools/task0951_reuse.py unpack "$RUNNER_TEMP/original.zip"
+      - name: Prepare Android emulator executable before KVM probe
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/worker-${{ matrix.api }}"; mkdir -p "$d"
+          bash tools/task0951_prepare_emulator.sh 2>&1 | tee "$d/emulator-setup.log"
       - name: Check KVM as the runner user before boot
         run: |
           set -eu
@@ -35,7 +40,8 @@ jobs:
           stat /dev/kvm > "$d/kvm-stat.log" 2>&1
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
           rc=0; "$ANDROID_HOME/emulator/emulator" -accel-check > "$d/accel.log" 2>&1 || rc=$?
           echo "$rc" > "$d/accel.rc"; cat "$d/accel.log"
           python3 tools/task0951_reuse.py accel "$d/accel.rc" "$d/accel.log"

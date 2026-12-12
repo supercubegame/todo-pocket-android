@@ -1,0 +1,157 @@
+name: '#09/#51 fixed-a84 candidate review'
+
+on:
+  # Push-only is intentional: a manual-dispatch workflow must live on the
+  # default branch, while main must remain untouched for this opt-in lane.
+  push:
+    branches: [candidate/task0951-device]
+    paths:
+      - '.github/workflows/task0951-review.yml'
+      - 'tools/task0951_review_orchestrator.py'
+      - 'tools/task0951_postbuild_lane.py'
+      - 'src/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'tests/**'
+
+permissions:
+  contents: read
+
+# External/bound source criteria. EXPECTED_HEAD is deliberately runtime
+# github.sha, not a self-referential hash of this workflow commit.
+env:
+  AUTHORIZED_REPOSITORY: supercubegame/todo-pocket-android
+  AUTHORIZED_PARENT: aee5611e896848e754a9ecbdf62700aa3fcf9202
+  AUTHORIZED_BASE_TREE: 9fc953a96ba71f41d2505cc0ac85c139181f948e
+  ROUTE_BRANCH: candidate/task0951-device
+  GRADLE_VERSION: '8.9'
+  SDK_PLATFORM: '35'
+  SDK_BUILD_TOOLS: '35.0.0'
+
+jobs:
+  build_pair:
+    if: github.repository == 'supercubegame/todo-pocket-android' && github.ref == 'refs/heads/candidate/task0951-device' && github.sha != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fixed JDK17, Gradle8.9, SDK platform35/build-tools35.0.0
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          mkdir -p "$RUNNER_TEMP/task0951-pair"
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          "$JAVA_HOME_17_X64/bin/java" -version 2>&1 | tee "$RUNNER_TEMP/task0951-pair/jdk.log"
+          curl --fail --location --retry 2 https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$RUNNER_TEMP/gradle-8.9.zip"
+          echo 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  '"$RUNNER_TEMP/gradle-8.9.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle-8.9.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.9/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Verify actual runtime head/tree, authorized parent, branch and repository
+        run: |
+          set -euo pipefail
+          python3 tools/task0951_review_orchestrator.py preflight \
+            --repo "$GITHUB_WORKSPACE" \
+            --expected-head "$GITHUB_SHA" \
+            --expected-parent "$AUTHORIZED_PARENT" \
+            --expected-base-tree "$AUTHORIZED_BASE_TREE" \
+            --expected-branch "$ROUTE_BRANCH" \
+            --expected-ref "$GITHUB_REF" \
+            --repository "$GITHUB_REPOSITORY" \
+            | tee "$RUNNER_TEMP/task0951-pair/preflight.json"
+      - name: Host wiring and controlled real-worker rehearsal
+        run: TASK0951_EXECUTOR="$GITHUB_WORKSPACE/tools/task0951_postbuild_lane.py" PYTHONDONTWRITEBYTECODE=1 python3 tools/task0951_review_orchestrator.py selftest --out "$RUNNER_TEMP/task0951-selftest"
+      - name: Build exactly once and seal one portable app/test pair
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/task0951-gradle
+          TASK0951_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          python3 tools/task0951_review_orchestrator.py build \
+            --source "$GITHUB_WORKSPACE" \
+            --out "$RUNNER_TEMP/task0951-pair" \
+            --log "$RUNNER_TEMP/task0951-pair/gradle.log" \
+            --run-id "$TASK0951_RUN_ID" \
+            --expected-ref "$GITHUB_REF"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: task0951-pair
+          path: |
+            ${{ runner.temp }}/task0951-pair/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  device:
+    needs: build_pair
+    if: needs.build_pair.result == 'success' && github.repository == 'supercubegame/todo-pocket-android' && github.ref == 'refs/heads/candidate/task0951-device'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 34]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: task0951-pair
+          path: task0951-pair
+      # One scalar repository command; no inline multiline emulator shell.
+      - uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          emulator-port: 5554
+          emulator-boot-timeout: 300
+          force-avd-creation: true
+          disable-animations: false
+          emulator-options: -no-window -no-audio -no-boot-anim
+          script: python3 tools/task0951_review_orchestrator.py worker --pair task0951-pair/pair.json --out "$RUNNER_TEMP/task0951-worker/api${{ matrix.api }}" --serial emulator-5554 --runner-scope github-${{ github.run_id }}-${{ github.run_attempt }}-api${{ matrix.api }} --api ${{ matrix.api }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: task0951-worker-api-${{ matrix.api }}
+          path: ${{ runner.temp }}/task0951-worker/api${{ matrix.api }}/
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 14
+
+  report:
+    needs: [build_pair, device]
+    if: always() && github.repository == 'supercubegame/todo-pocket-android' && github.ref == 'refs/heads/candidate/task0951-device'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: task0951-*
+          path: task0951-collected
+          merge-multiple: false
+      - name: Reread relocated pair and every retained raw receipt
+        run: TASK0951_EXECUTOR="$GITHUB_WORKSPACE/tools/task0951_postbuild_lane.py" PYTHONDONTWRITEBYTECODE=1 python3 tools/task0951_review_orchestrator.py report --collected task0951-collected --out "$RUNNER_TEMP/task0951-report"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: task0951-final-report
+          path: ${{ runner.temp }}/task0951-report/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

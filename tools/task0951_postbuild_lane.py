@@ -166,6 +166,7 @@ def validate_cases(rows:list[dict[str,str]],scope:str,fx:dict[str,Any],strict_fi
             # These are independent readbacks from the runner: target-after must
             # equal the validated incoming ordinary/step bytes, while target-before
             # must differ. This works for real device bytes, not fixture markers.
+            if int(r["target_after_bytes"])!=int(r["ordinary_bytes"]) or int(r["target_after_steps_bytes"])!=int(r["step_bytes"]): bad("normal target readback length mismatch")
             if r["target_after_sha256"]!=r["ordinary_sha256"] or r["target_after_steps_sha256"]!=r["step_sha256"]: bad("normal target readback does not equal incoming raw bytes")
             if r["target_before_sha256"]==r["target_after_sha256"] or r["target_before_steps_sha256"]==r["target_after_steps_sha256"]: bad("normal target did not change")
             if r["private_media"]!=fx["private"] or r["shared_media"]!=fx["shared"] or int(r["private_bytes"])!=fx["private_bytes"] or int(r["shared_bytes"])!=fx["shared_bytes"]: bad("normal media ID/length mismatch")

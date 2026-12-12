@@ -51,8 +51,8 @@ def test_detached_preflight_and_download_layouts() -> None:
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
         head = subprocess.check_output(["git", "-C", str(clone), "rev-parse", "HEAD"], text=True).strip()
         command = ("set -euo pipefail; PYTHONDONTWRITEBYTECODE=1 python3 tools/task0951_review_orchestrator.py preflight "
-                   f"--repo {clone} --expected-head {head} --expected-parent d7b710d9edac0fc46d3b73829a336ea5a71b83ef "
-                   f"--expected-base-tree 0912db7f3b6c1a430cb830ab4a48d2eb47123a4a "
+                   f"--repo {clone} --expected-head {head} --expected-parent a83c47d70a15b1bd7dd5c0a6f34badd8730a6dc5 "
+                   f"--expected-base-tree 8680ebc8359d3a54f38a404722271c8d5bb5dd10 "
                    "--expected-branch candidate/task0951-tables --expected-ref refs/heads/candidate/task0951-tables "
                    f"--repository supercubegame/todo-pocket-android | tee {out / 'preflight.json'}")
         subprocess.run(["bash", "-c", command], cwd=ROOT, env=env, text=True, check=True)

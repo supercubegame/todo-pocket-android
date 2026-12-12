@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 AUTHORIZED_REPOSITORY = "supercubegame/todo-pocket-android"
-AUTHORIZED_PARENT = "d7b710d9edac0fc46d3b73829a336ea5a71b83ef"
-AUTHORIZED_BASE_TREE = "0912db7f3b6c1a430cb830ab4a48d2eb47123a4a"
+AUTHORIZED_PARENT = "a83c47d70a15b1bd7dd5c0a6f34badd8730a6dc5"
+AUTHORIZED_BASE_TREE = "8680ebc8359d3a54f38a404722271c8d5bb5dd10"
 ROUTE_BRANCH = "candidate/task0951-tables"
 GRADLE = "8.9"
 PROPERTY = "-PpocketStepArchiveRunner=true"
@@ -313,9 +313,10 @@ def report(collected: Path, out: Path) -> dict[str, Any]:
         result["pair_sha256"] = pair["pair_sha256"]; result["source"] = pair["source"]
         executor = import_executor(); all_pass = True
         for api in APIS:
-            candidates = [p for p in collected.rglob("worker-result.json") if f"api{api}" in str(p.parent)]
+            lane = collected / f"task0951-worker-api-{api}"
+            candidates = list(lane.rglob("worker-result.json")) if lane.is_dir() else []
             item: dict[str, Any] = {"api": api, "status": "FAIL"}
-            if len(candidates) != 1:
+            if candidates != [lane / "worker-result.json"]:
                 item["error"] = "missing or duplicate worker result"; all_pass = False; result["workers"].append(item); continue
             result_file = candidates[0]; worker_result = json.loads(result_file.read_text())
             item.update({"status": worker_result.get("status", "FAIL"),
@@ -427,11 +428,11 @@ def selftest(out: Path) -> None:
         if not any(call[:3] == ["shell", "am", "instrument"] for call in transport.calls): fail("instrument path not exercised")
     collected = out / "collected"; collected.mkdir()
     for name in ("pair.json", "app.apk", "test.apk"): shutil.copyfile(pair_dir / name, collected / name)
-    for api in APIS: shutil.copytree(out / "workers" / f"api{api}", collected / f"worker-api{api}" / f"api{api}")
+    for api in APIS: shutil.copytree(out / "workers" / f"api{api}", collected / f"task0951-worker-api-{api}")
     good = report(collected, out / "good-report")
     if good["verdict"] != "PASS": fail(f"controlled replay failed: {good}")
     malformed = out / "malformed"; shutil.copytree(collected, malformed)
-    (malformed / "worker-api34" / "api34" / "runner.raw").write_text("TASK0951_RECEIPT status=PASS\n")
+    (malformed / "task0951-worker-api-34" / "runner.raw").write_text("TASK0951_RECEIPT status=PASS\n")
     bad = report(malformed, out / "malformed-report")
     if bad["verdict"] != "FAIL": fail("malformed raw receipt accepted")
     wrong = json.loads((collected / "pair.json").read_text()); wrong["app"]["sha256"] = "0" * 64

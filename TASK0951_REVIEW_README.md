@@ -2,7 +2,7 @@
 
 This package is a single opt-in candidate commit intended for
 `candidate/task0951-tables`. It must be published as a direct child of
-`d7b710d9edac0fc46d3b73829a336ea5a71b83ef` in
+`a83c47d70a15b1bd7dd5c0a6f34badd8730a6dc5` in
 `supercubegame/todo-pocket-android`; main, PR8, R18, release branches, and
 schedules are outside the route.
 

@@ -21,11 +21,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = fa0a01c39fd2aacca8d82adc60efae7a3ec30af1
+          test "$(git show -s --format=%P HEAD)" = cfc5da89fb57d9a0bebee14d288188b4ae4b452a
           test -x "$JAVA_HOME_17_X64/bin/java"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
           "$JAVA_HOME_17_X64/bin/java" -version
+      - name: Parse Android test Java sources before SDK setup
+        run: java tools/Task6466SyntaxGate.java src/androidTest/java
       - name: Install pinned Gradle 8.9 and Android 35 build inputs
         run: |
           set -euo pipefail

@@ -246,7 +246,7 @@ public final class Task66SavedViewRepositoryInstrumentation extends Instrumentat
      */
     private void assertMatches(List<Task66SavedViewRepository.Match> actual,long[] ids,long[] pending,String label) {
         StringBuilder measured=new StringBuilder("TASK66_MEASURE label=")
-            .append(label.replace(' ','_').replace(',','')).append(" count=").append(actual.size()).append(" rows=");
+            .append(label.replace(' ','_').replace(",", "")).append(" count=").append(actual.size()).append(" rows=");
         for(int i=0;i<actual.size();i++) {
             if(i>0)measured.append(',');
             Task66SavedViewRepository.Match row=actual.get(i);

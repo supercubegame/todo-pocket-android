@@ -54,6 +54,8 @@ android {
         def task6466UnifiedRunner = providers.gradleProperty('pocketTask6466Runner').orElse('false').get() == 'true'
         def task64Runner = providers.gradleProperty('pocketTask64Runner').orElse('false').get() == 'true'
         def task66SavedViewRunner = providers.gradleProperty('pocketTask66SavedViewRunner').orElse('false').get() == 'true'
+        def task63Runner = providers.gradleProperty('pocketTask63Runner').orElse('false').get() == 'true'
+        if (task63Runner && ['pocketTask6466Runner','pocketTask64Runner','pocketTask66SavedViewRunner','pocketTask71FullBackupRunner','pocketSchema3RestoreRunner','pocketSchema3Runner'].any { providers.gradleProperty(it).orElse('false').get() == 'true' }) throw new GradleException('Task63 requires an isolated test runner')
         if ([task6466UnifiedRunner, task64Runner, task66SavedViewRunner].count { it } > 1) {
             throw new GradleException('Task64/Task66 opt-in runner properties are mutually exclusive')
         }
@@ -62,7 +64,7 @@ android {
         versionCode 3
         versionName '1.2'
         // One explicit runner per test APK; host restores the default test bytes.
-        testInstrumentationRunner (task6466UnifiedRunner
+        testInstrumentationRunner (task63Runner ? 'com.supercubegame.pockettodo.Task63RasterInstrumentation' : task6466UnifiedRunner
             ? 'com.supercubegame.pockettodo.Task6466UnifiedInstrumentation'
             : task64Runner
                 ? 'com.supercubegame.pockettodo.Task64OptInInstrumentation'

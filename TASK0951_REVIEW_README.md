@@ -2,7 +2,7 @@
 
 This package is a single opt-in candidate commit intended for
 `candidate/task0951-device`. It must be published as a direct child of
-`44acad5fa9801dbb5d8eba433f450c67423fa566` in
+`75d04321bf823d3e67fc5e3b3752b6379da8010c` in
 `supercubegame/todo-pocket-android`; main, PR8, R18, release branches, and
 schedules are outside the route.
 

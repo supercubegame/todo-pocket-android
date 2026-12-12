@@ -89,12 +89,19 @@ def gradle_version(bin_path:str)->str:
     return m.group(1)
 
 
-def build_once(source:Path,gradle_bin:str,log:Path)->dict[str,Any]:
+def build_once(source:Path,gradle_bin:str,log:Path,scratch:Path|None=None)->dict[str,Any]:
     source=source.resolve(); meta=source_meta(source); version=gradle_version(gradle_bin)
-    ad,td=apk_roots(source)
+    extra=[]
+    if scratch is not None:
+        scratch=scratch.resolve()
+        if scratch.is_relative_to(source) or source.is_relative_to(scratch): bad("build scratch overlaps source")
+        scratch.mkdir(parents=True,exist_ok=False)
+        ad,td=apk_roots(scratch)
+        extra=["--project-cache-dir",str(scratch/"cache"),"-PpocketStepArchiveBuildDir="+str(scratch/"build")]
+    else: ad,td=apk_roots(source)
     for folder in (ad,td):
         if folder.exists() and list(folder.glob("*.apk")): bad("stale APK exists before build: "+str(folder))
-    cmd=[gradle_bin,"--no-daemon","--stacktrace",*REQUIRED_TASKS,REQUIRED_PROPERTY]
+    cmd=[gradle_bin,"--no-daemon","--stacktrace",*extra,*REQUIRED_TASKS,REQUIRED_PROPERTY]
     if cmd.count(REQUIRED_PROPERTY)!=1 or any(cmd.count(t)!=1 for t in REQUIRED_TASKS): bad("build option/task is not exactly once")
     log.parent.mkdir(parents=True,exist_ok=True)
     with log.open("w") as f: subprocess.run(cmd,cwd=source,stdout=f,stderr=subprocess.STDOUT,check=True)

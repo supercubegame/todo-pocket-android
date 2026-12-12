@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 AUTHORIZED_REPOSITORY = "supercubegame/todo-pocket-android"
-AUTHORIZED_PARENT = "44acad5fa9801dbb5d8eba433f450c67423fa566"
-AUTHORIZED_BASE_TREE = "5c8f325021319df9b0e995a2f4a2146e9105dd6b"
+AUTHORIZED_PARENT = "75d04321bf823d3e67fc5e3b3752b6379da8010c"
+AUTHORIZED_BASE_TREE = "bf743db3bfaa1a88f858a86e09926b6eabdebcb8"
 ROUTE_BRANCH = "candidate/task0951-device"
 GRADLE = "8.9"
 PROPERTY = "-PpocketStepArchiveRunner=true"
@@ -114,9 +114,9 @@ def preflight(repo: Path, expected_head: str, expected_parent: str = AUTHORIZED_
         branch = "(detached:" + expected_ref + ")"
     if branch != expected_branch and not branch.startswith("(detached:"):
         fail(f"runtime branch mismatch: {branch} != {expected_branch}")
-    status = git(repo, "status", "--porcelain", "--untracked-files=all")
+    status = git(repo, "status", "--porcelain", "--untracked-files=all", "--ignored")
     if status:
-        fail("runtime checkout is dirty")
+        fail("runtime checkout is dirty: " + status[:4000])
     remote_ok = remote_matches(repo, expected_repository)
     if not remote_ok and not allow_missing_remote:
         fail("runtime checkout origin does not identify authorized repository")
@@ -135,8 +135,9 @@ def source_identity(source: Path, expected_parent: str = AUTHORIZED_PARENT,
         fail(f"candidate source parent mismatch: {parents}")
     if git(source, "rev-parse", f"{expected_parent}^{{tree}}") != expected_base_tree:
         fail("candidate source authorized base tree mismatch")
-    if git(source, "status", "--porcelain", "--untracked-files=all"):
-        fail("candidate source is dirty")
+    dirty = git(source, "status", "--porcelain", "--untracked-files=all", "--ignored")
+    if dirty:
+        fail("candidate source is dirty: " + dirty[:4000])
     expected_ref = expected_ref or ("refs/heads/" + ROUTE_BRANCH)
     if expected_ref != "refs/heads/" + ROUTE_BRANCH:
         fail("candidate source ref mismatch")
@@ -324,6 +325,8 @@ def report(collected: Path, out: Path) -> dict[str, Any]:
                 if not worker_result.get("runner_scope_id") or not worker_result.get("serial"):
                     fail("worker scope/serial identity missing")
                 text = raw.read_text()
+                if worker_result.get("api") != api or worker_result.get("pair_sha256") != pair["pair_sha256"] or worker_result.get("nonce") != pair["run_id"]:
+                    fail("worker API, pair digest or nonce mismatch")
                 rows = executor.parse_receipt(text, "ANDROID", api, pair["source"],
                                               worker_result.get("qemu", ""), worker_result.get("nonce", ""),
                                               int(worker_result.get("attempt", 0)))
@@ -441,7 +444,7 @@ def selftest(out: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(); sub = parser.add_subparsers(dest="command", required=True)
     q = sub.add_parser("preflight"); q.add_argument("--repo", type=Path, required=True); q.add_argument("--expected-head", required=True); q.add_argument("--expected-parent", default=AUTHORIZED_PARENT); q.add_argument("--expected-base-tree", default=AUTHORIZED_BASE_TREE); q.add_argument("--expected-branch", default=ROUTE_BRANCH); q.add_argument("--expected-ref", default=None); q.add_argument("--repository", default=AUTHORIZED_REPOSITORY)
-    q = sub.add_parser("build"); q.add_argument("--source", type=Path, required=True); q.add_argument("--out", type=Path, required=True); q.add_argument("--log", type=Path, required=True); q.add_argument("--run-id", required=True); q.add_argument("--expected-ref", default=None)
+    q = sub.add_parser("build"); q.add_argument("--expected-head", required=True); q.add_argument("--scratch", type=Path, required=True); q.add_argument("--source", type=Path, required=True); q.add_argument("--out", type=Path, required=True); q.add_argument("--log", type=Path, required=True); q.add_argument("--run-id", required=True); q.add_argument("--expected-ref", default=None)
     q = sub.add_parser("worker"); q.add_argument("--pair", type=Path, required=True); q.add_argument("--out", type=Path, required=True); q.add_argument("--serial", required=True); q.add_argument("--api", type=int, choices=APIS); q.add_argument("--runner-scope", required=True); q.add_argument("--runner", default=RUNNER)
     q = sub.add_parser("report"); q.add_argument("--collected", type=Path, required=True); q.add_argument("--out", type=Path, required=True)
     q = sub.add_parser("selftest"); q.add_argument("--out", type=Path, required=True)
@@ -449,9 +452,10 @@ def main() -> None:
     if args.command == "preflight":
         print(json.dumps(preflight(args.repo, args.expected_head, args.expected_parent, args.expected_base_tree, args.expected_branch, args.repository, expected_ref=args.expected_ref), sort_keys=True))
     elif args.command == "build":
-        preflight(args.source, git(args.source, "rev-parse", "HEAD"), allow_missing_remote=False, expected_ref=args.expected_ref)
+        preflight(args.source, args.expected_head, allow_missing_remote=False, expected_ref=args.expected_ref)
         # preflight/source_identity run before any output directory or log is created.
-        executor = import_executor(); built = executor.build_once(args.source, "gradle", args.log)
+        executor = import_executor(); built = executor.build_once(args.source, "gradle", args.log, scratch=args.scratch)
+        preflight(args.source, args.expected_head, expected_ref=args.expected_ref)
         pair = portable_pair(args.source, Path(built["app"]), Path(built["test"]), args.out, args.run_id, args.expected_ref)
         print(json.dumps({"pair_sha256": pair["pair_sha256"], "source": pair["source"]}, sort_keys=True))
     elif args.command == "worker":

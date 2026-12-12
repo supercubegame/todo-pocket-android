@@ -2,6 +2,12 @@ plugins {
     id 'com.android.application' version '8.7.3'
 }
 
+// Only the isolated archive CI passes this property. All other builds keep their default paths.
+def stepArchiveOutput = providers.gradleProperty('pocketStepArchiveBuildDir').orNull
+if (stepArchiveOutput != null) {
+    layout.buildDirectory.set(file(stepArchiveOutput))
+}
+
 // Stable preview mode is mandatory for deliverable builds and upgrade probes.
 // Independent suites without this mode remain disposable, not deliverable.
 def stableMode = System.getenv('POCKET_STABLE_SIGNING')

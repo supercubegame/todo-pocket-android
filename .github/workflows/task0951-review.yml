@@ -20,9 +20,10 @@ permissions:
 # External/bound source criteria. EXPECTED_HEAD is deliberately runtime
 # github.sha, not a self-referential hash of this workflow commit.
 env:
+  PYTHONDONTWRITEBYTECODE: "1"
   AUTHORIZED_REPOSITORY: supercubegame/todo-pocket-android
-  AUTHORIZED_PARENT: 44acad5fa9801dbb5d8eba433f450c67423fa566
-  AUTHORIZED_BASE_TREE: 5c8f325021319df9b0e995a2f4a2146e9105dd6b
+  AUTHORIZED_PARENT: 75d04321bf823d3e67fc5e3b3752b6379da8010c
+  AUTHORIZED_BASE_TREE: bf743db3bfaa1a88f858a86e09926b6eabdebcb8
   ROUTE_BRANCH: candidate/task0951-device
   GRADLE_VERSION: '8.9'
   SDK_PLATFORM: '35'
@@ -76,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/task0951_review_orchestrator.py build \
-            --source "$GITHUB_WORKSPACE" \
+            --source "$GITHUB_WORKSPACE" --expected-head "$GITHUB_SHA" --scratch "$RUNNER_TEMP/task0951-build-work" \
             --out "$RUNNER_TEMP/task0951-pair" \
             --log "$RUNNER_TEMP/task0951-pair/gradle.log" \
             --run-id "$TASK0951_RUN_ID" \

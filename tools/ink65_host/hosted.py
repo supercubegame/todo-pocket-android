@@ -1,6 +1,6 @@
 from pathlib import Path
 import os,json,subprocess as sp,hashlib,re,uuid,sys,shutil
-import cold, lane_trace
+import cold, lane_trace, share_guard
 from verify_pull import verify,PLATES
 T=Path(os.environ['RUNNER_TEMP']);pair=T/'ink65-pair';pkg='com.supercubegame.pockettodo.v12.preview';test=pkg+'.test';runner='com.supercubegame.pockettodo.Task65RasterInstrumentation'
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -19,7 +19,7 @@ def seal():
 def load():
  m=json.loads((pair/'pair.json').read_text());req(all(m[k]==v for k,v in identity().items()),'wrong source/run');req(re.fullmatch(r'[a-f0-9]{32}',m['nonce']),'nonce');req(all(sha(pair/(r+'.apk'))==m['hashes'][r] for r in ('app','test')),'pair mismatch');return m
 def legacy(d,api,m):
- req((d/'sdk.txt').read_text().strip()==str(api) and (d/'qemu.txt').read_text().strip()=='1','device identity');req(all((d/(r+'.apk')).read_bytes()==(pair/(r+'.apk')).read_bytes() for r in ('app','test')),'installed readback');return verify(d/'png',(d/'runner.raw').read_text(),api,m['run'],m['nonce'])
+ req((d/'sdk.txt').read_text().strip()==str(api) and (d/'qemu.txt').read_text().strip()=='1','device identity');req(all((d/(r+'.apk')).read_bytes()==(pair/(r+'.apk')).read_bytes() for r in ('app','test')),'installed readback');share_guard.check(d,api,m);return verify(d/'png',(d/'runner.raw').read_text(),api,m['run'],m['nonce'])
 def worker(api):
  m=load();d=T/'worker-output';d.mkdir(exist_ok=True);adb=['adb','-s','emulator-5554']
  with lane_trace.session(d,api,m,adb) as mark:run_cases(d,api,m,adb,mark)
@@ -29,6 +29,7 @@ def run_cases(d,api,m,adb,mark):
  for r,id in [('app',pkg),('test',test)]:
   sp.run([*adb,'install','-t','-r',str(pair/(r+'.apk'))],check=True);paths=output(*adb,'shell','pm','path',id).decode().strip().splitlines();req(len(paths)==1 and paths[0].startswith('package:/'),'installed package path');(d/(r+'.apk')).write_bytes(output(*adb,'exec-out','cat',paths[0][8:]));req(sha(d/(r+'.apk'))==m['hashes'][r],'wrong installed package');
  cp=sp.run([*adb,'shell','am','instrument','-w','-r','-e','task65Run',m['run'],'-e','task65Api',str(api),'-e','task65Nonce',m['nonce'],test+'/'+runner],stdout=sp.PIPE,stderr=sp.STDOUT,timeout=150);(d/'runner.raw').write_bytes(cp.stdout);req(cp.returncode==0 and b'INK65_FAIL' not in cp.stdout,'runner failure');p=d/'png';p.mkdir();
+ for k in ('before.zip','fresh.zip','share-private.png'):(d/k).write_bytes(output(*adb,'exec-out','run-as',pkg,'cat','files/ink65-'+m['run']+'-'+m['nonce']+'/'+k))
  for k in PLATES:(p/(k+'.png')).write_bytes(output(*adb,'exec-out','run-as',pkg,'cat','files/ink65-'+m['run']+'-'+m['nonce']+'/'+k+'.png'))
  legacy(d,api,m)
 

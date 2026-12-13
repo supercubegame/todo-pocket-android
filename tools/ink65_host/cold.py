@@ -108,8 +108,10 @@ def capture(d,api,m,paper):
         import edge_timing
         def observe_armed():
             geom['post']=fresh('after-mode');(d/'edge-armed.png').write_bytes(w.cmd('exec-out','screencap','-p'));return geom['post']
+        import edge_events
+        pid=w.sh('pidof',APP);need(pid.isdigit(),'one live process');token=m['nonce'];w.sh('setprop','log.tag.Ink65Touch','DEBUG');w.sh('log','-t','Ink65Gate','BEGIN'+token)
         edge_timing.exercise(d,geom,lambda:w.tap(button),observe_armed,lambda pt:w.sh('input','tap',*map(str,pt)))
-        snap('erased');w.press('撤销');snap('undo');w.press('重做');snap('redo')
+        w.sh('log','-t','Ink65Gate','END'+token);raw=w.cmd('logcat','-d','-v','threadtime','-b','main','Ink65Gate:I','Ink65Touch:D','*:S');(d/'touch-window.log').write_bytes(raw);put(d/'touch-window.json',edge_events.parse(raw.decode(),token,pid));w.sh('setprop','log.tag.Ink65Touch','SUPPRESS');snap('erased');w.press('撤销');snap('undo');w.press('重做');snap('redo')
         w.press('加入笔记（私有）');observe('saved');put(d/'ids.json',ids)
         w.stage='force-stop';script=f'''p=$(pidof {APP}) || exit 11; echo BEFORE $p; am force-stop {APP} || exit 12; echo STOP 0; q=$(pidof {APP}); r=$?; [ "$r" = 1 ] && [ -z "$q" ] || exit 13; echo ABSENT 1''';(d/'stop.raw').write_bytes(w.cmd('shell','-n','-T',script));dbdir=d/'database';dbdir.mkdir();names=w.sh('run-as',APP,'ls','databases').splitlines();need(DB in names,'primary DB missing');
         for n in DB_FILES:

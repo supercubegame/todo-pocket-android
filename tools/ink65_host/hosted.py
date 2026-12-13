@@ -37,6 +37,10 @@ def run_cases(d,api,m,adb,mark,papers=None):
   req(output(*adb,'shell','pm','clear',pkg).decode().strip()=='Success','fresh synthetic app data for '+paper)
   cold.capture(d/('cold-'+paper),api,m,paper)
   mark(paper,'pass')
+def touch_worker():
+ api=34;m=load();d=T/'worker-output';d.mkdir(exist_ok=True);adb=['adb','-s','emulator-5554']
+ with lane_trace.session(d,api,m,adb) as mark:
+  run_cases(d,api,m,adb,mark,('PLAIN',));req(json.loads((d/'cold-PLAIN/touch-window.json').read_bytes())['confirmed'],'missing or inconsistent app touch evidence')
 def report():
  m=load();rows={};errors={};cold_rows={};details={}
  for api in (26,34):
@@ -46,4 +50,4 @@ def report():
   details[k],cold_rows[k],issues=lane_trace.replay(d,api,m)
   if issues:errors[k]=issues
  save(T/'ink65-report.json',dict(source=m,lanes=rows,cases=details,cold_private_png=cold_rows,errors=errors,status='FAIL' if errors else 'PASS',release_ready=False));req(not errors,str(errors))
-if __name__=='__main__':{'seal':seal,'worker':lambda:worker(int(os.environ['API'])),'report':report}[sys.argv[1]]()
+if __name__=='__main__':{'seal':seal,'worker':lambda:worker(int(os.environ['API'])),'touch':touch_worker,'report':report}[sys.argv[1]]()

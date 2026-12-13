@@ -25,6 +25,14 @@ def row(d,ids):
 def pixels(raw):
     im=Image.open(io.BytesIO(raw));need(im.format=='PNG' and im.size==(900,600),'PNG format');im=im.convert('RGB');need(im.getpixel((230,130))==(24,79,113) and im.getpixel((340,180))==(251,250,244),'wrong original page coordinates')
 
+    # Same x on four well separated segments. Stable interior/exterior samples
+    # tolerate input coordinate rounding, but cannot confuse widths 8 and 24.
+    paper=(251,250,244);blue=(24,79,113);red=(168,67,50)
+    for y,ink,wide in [(130,blue,False),(170,red,False),(210,red,True),(250,blue,True)]:
+        for dy in (-15,-8,0,8,15):
+            expected=ink if dy==0 or (wide and abs(dy)==8) else paper
+            need(im.getpixel((230,y+dy))==expected,f'wrong stroke style y={y} offset={dy}')
+
 def verify(d,m,api):
     ids=load(d/'ids.json');need(all(ids[k]==v for k,v in fields(m,api).items()),'wrong lane');key,n=row(d,ids);raw=(d/'stopped.png').read_bytes();need(len(raw)==n and hashlib.sha256(raw).hexdigest()==key and raw==(d/'cold.png').read_bytes(),'private bytes');pixels(raw)
     stop=(d/'stop.raw').read_text().splitlines();need(len(stop)==3 and re.fullmatch(r'BEFORE [1-9][0-9]*',stop[0]) and stop[1:]==['STOP 0','ABSENT 1'],'process absent');new=(d/'cold.pid').read_text().strip();need(re.fullmatch('[1-9][0-9]*',new) and new!=stop[0].split()[1],'fresh PID')
@@ -40,7 +48,10 @@ def capture(d,api,m):
         control('note-selected-id',stage+'-note',text=ids['note']); node=w.app(tag=stage+'-privacy',scroll=True,text='私有图片'); block=node.get('content-desc','').removeprefix('note-image-privacy-');need(old.UUID.fullmatch(block),'private block id');need(ids.setdefault('image',block)==block,'different image');control('note-image-'+block,stage+'-preview',**{'class':'android.widget.ImageView'})
     try:
         w.stage='fixture';old._activity_list(w);w.press('新建分类');w.field('分类名称','InkCat'+m['nonce'][:8]);w.press('保存');old._create_case_activity(w,ids['activity']);old._open_activity(w,ids['activity']);ids['note'],ids['text_id']=old._add_text(w,ids['title'],ids['body'],1)
-        w.stage='ordinary-note-ink';w.tap(control('note-ink-open','entry'));w.tap(control('切换画布倍率'));w.tap(control('视口右移'));w.tap(control('视口下移'));x,y,r,b=bounds(control('手记画布','board'));k=min((r-x)/900,(b-y)/600);need(k>0,'canvas bounds');point=lambda u,v:(str(round((x+r)/2+(u-450)*k)),str(round((y+b)/2+(v-300)*k)));w.sh('input','swipe',*point(300,180),*point(380,180),'300');w.press('加入笔记（私有）');observe('saved');put(d/'ids.json',ids)
+        w.stage='ordinary-note-ink';w.tap(control('note-ink-open','entry'));w.tap(control('切换画布倍率'));w.tap(control('视口右移'));w.tap(control('视口下移'));x,y,r,b=bounds(control('手记画布','board'));k=min((r-x)/900,(b-y)/600);need(k>0,'canvas bounds');point=lambda u,v:(str(round((x+r)/2+(u-450)*k)),str(round((y+b)/2+(v-300)*k)));draw=lambda v:w.sh('input','swipe',*point(300,v),*point(380,v),'300')
+        def select(label):
+            w.tap(control('手记笔色和线宽'));w.press(label);control('手记画布')
+        draw(180);select('砖红色');draw(260);select('粗线宽（24）');draw(340);select('海蓝色');draw(420);w.press('加入笔记（私有）');observe('saved');put(d/'ids.json',ids)
         w.stage='force-stop';script=f'''p=$(pidof {APP}) || exit 11; echo BEFORE $p; am force-stop {APP} || exit 12; echo STOP 0; q=$(pidof {APP}); r=$?; [ "$r" = 1 ] && [ -z "$q" ] || exit 13; echo ABSENT 1''';(d/'stop.raw').write_bytes(w.cmd('shell','-n','-T',script));dbdir=d/'database';dbdir.mkdir();names=w.sh('run-as',APP,'ls','databases').splitlines();need(DB in names,'primary DB missing');
         for n in DB_FILES:
             if n in names:(dbdir/n).write_bytes(w.private(APP,'databases/'+n))

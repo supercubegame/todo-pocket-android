@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = ab5c653a6e5ffe1a773e81d16d7b5e97f5884d3d
+          test "$(git show -s --format=%P HEAD)" = 14c92ddedcaf5de79a28512e3f9f3d13f44c9b3f
           test -x "$JAVA_HOME_17_X64/bin/java"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"

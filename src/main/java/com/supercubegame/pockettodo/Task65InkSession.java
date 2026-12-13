@@ -22,6 +22,9 @@ public final class Task65InkSession {
     public void zoom(int z){if(z!=1 && z!=2)throw new IllegalArgumentException();zoom=z;pan(0,0);}
     /** Offset is measured in viewport pixels. */
     public void pan(double dx,double dy){if(!Double.isFinite(dx)||!Double.isFinite(dy))throw new IllegalArgumentException();ox=Math.min(W*(zoom-1),Math.max(0,ox+dx));oy=Math.min(H*(zoom-1),Math.max(0,oy+dy));}
+    public int zoomLevel(){return zoom;}
+    public double viewX(double pageX){return pageX*zoom-ox;}
+    public double viewY(double pageY){return pageY*zoom-oy;}
     public Point fromView(double x,double y){if(!(x>=0&&x<W&&y>=0&&y<H))throw new IllegalArgumentException();return new Point((x+ox)/zoom,(y+oy)/zoom);}
     public void append(Stroke s){Objects.requireNonNull(s);Edit e=new Edit(s,strokes.size(),true);apply(e,true);undo.push(e);redo.clear();}
     private void apply(Edit e,boolean forward){if(e.add==forward)strokes.add(e.i,e.s);else strokes.remove(e.i);}

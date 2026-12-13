@@ -21,7 +21,9 @@ def load():
 def legacy(d,api,m):
  req((d/'sdk.txt').read_text().strip()==str(api) and (d/'qemu.txt').read_text().strip()=='1','device identity');req(all((d/(r+'.apk')).read_bytes()==(pair/(r+'.apk')).read_bytes() for r in ('app','test')),'installed readback');return verify(d/'png',(d/'runner.raw').read_text(),api,m['run'],m['nonce'])
 def worker(api):
- m=load();d=T/'worker-output';d.mkdir(exist_ok=True); adb=['adb','-s','emulator-5554'];
+ run_worker(api,load())
+def run_worker(api,m,before=None,after=None):
+ d=T/'worker-output';d.mkdir(exist_ok=True); adb=['adb','-s','emulator-5554'];
  for term,key in [('sdk','ro.build.version.sdk'),('qemu','ro.kernel.qemu')]: (d/(term+'.txt')).write_bytes(output(*adb,'shell','getprop',key))
  req((d/'sdk.txt').read_text().strip()==str(api) and (d/'qemu.txt').read_text().strip()=='1','wrong emulator');
  for r,id in [('app',pkg),('test',test)]:
@@ -31,8 +33,10 @@ def worker(api):
  legacy(d,api,m)
 
  for paper in cold.PAPERS:
+  if before:before(paper)
   req(output(*adb,'shell','pm','clear',pkg).decode().strip()=='Success','fresh synthetic app data for '+paper)
   cold.capture(d/('cold-'+paper),api,m,paper)
+  if after:after(paper)
 def report():
  m=load();rows={};errors={};cold_rows={}
  for api in (26,34):

@@ -12,6 +12,7 @@ def verify(folder,raw,api,run,nonce):
  stages=('open','cancel','draw','erase','undo','redo','dirty_discard','reopen_discard','dirty_back','reopen_back');dirty={'draw','undo','dirty_discard','dirty_back'}
  expected=[f"INK65_UI {k} strokes={2 if k in dirty else 1} probe={'ff184f71' if k in dirty else 'fffbfaf4'} seed=ff803020" for k in stages]
  require([x for x in ls if x.startswith('INK65_UI')]==expected,'missing, reordered or incorrect touch evidence')
+ require([x for x in ls if x.startswith('INK65_NOTE')]==['INK65_NOTE '+k+' PASS' for k in ('discard','back','private_png','stale','owner')],'missing or incorrect note persistence evidence')
  for line in ls:
   if not line.startswith('INK65_ROW'): continue
   m=re.fullmatch(r'INK65_ROW ([A-Z]+-[A-Z]+) full=([A-Za-z0-9+/]{43}=) bytes=([1-9][0-9]*)',line);require(m,'invalid receipt');k,full,n=m.groups();require(k in PLATES and k not in seen,'plate identity');p=folder/(k+'.png');require(p.stat().st_size==int(n),'length mismatch');

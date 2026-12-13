@@ -248,6 +248,7 @@ public final class NoteEditorScreen {
         LinearLayout actions=new LinearLayout(host.activity);
         actions.addView(host.button("加入文字",()->editText(s,null)),new LinearLayout.LayoutParams(0,host.dp(48),1));
         actions.addView(host.button("加入图片",()->addImage(s)),new LinearLayout.LayoutParams(0,host.dp(48),1));body.addView(actions);
+        if(s.noteId!=null){Button ink=host.button("绘写手记",()->openInk(s));ink.setContentDescription("note-ink-open");body.addView(ink);}
         if(s.page.count>1){LinearLayout pager=new LinearLayout(host.activity);
             Button prev=host.button("上一页",()->{}),next=host.button("下一页",()->{});prev.setContentDescription("note-block-page-prev");next.setContentDescription("note-block-page-next");
             TextView info=host.text("第 "+(s.page.index+1)+" / "+s.page.count+" 页，内容块 "+(s.page.first+1)+" 至 "+s.page.end+"（共 "+s.blocks.size()+"）",14,TodayScreen.MUTED);info.setContentDescription("note-block-page-info");
@@ -718,6 +719,13 @@ public final class NoteEditorScreen {
     static String checkedImageMime(Path staged)throws IOException{
         android.graphics.BitmapFactory.Options checked=bounds(staged);android.graphics.Bitmap probe=rawPreview(staged,checked);
         probe.recycle();return checked.outMimeType;
+    }
+    private void openInk(State s){
+        Task65NoteSheet.show(host.activity, strokes->{
+            final java.util.concurrent.atomic.AtomicReference<Throwable> failure=new java.util.concurrent.atomic.AtomicReference<>();
+            host.work(()->{try{Task65NoteSave.append(host.db,s.media,activityId,s.noteId,s.blocks,strokes);return true;}
+                catch(IOException|RuntimeException e){failure.set(e);throw e;}},ignored->load(),()->host.message(NoteImageImport.feedback(failure.get()),true));
+        });
     }
     private void importImage(State s,android.net.Uri uri,boolean allowShare){
         if(uri==null){host.message("已取消选图，没有改变笔记",false);return;}

@@ -36,6 +36,14 @@ def brush_samples(p):
                 pos=(x,y+dy);base=bg(p,*pos);a=(255,80+(x*71+y*29)%131,196,82)[i] if dy==0 else 0
                 yield pos,tuple((v*a+b*(255-a)+127)//255 for v,b in zip((24,79,113),base))
 
+def ruler_samples(p):
+    # Endpoints in page space (180,270) and (300,310); a cancelled anchor at (145,305).
+    for i in range(13):
+        x,y=180+10*i,270+10*i/3
+        yy=round(y);yield (x,yy),(24,79,113)
+        for dy in (-10,10):yield (x,yy+dy),bg(p,x,yy+dy)
+    for x,y in ((145,305),(162,287),(177,300),(303,320)):yield (x,y),bg(p,x,y)
+
 def pixels(raw,p='PLAIN'):
     im=Image.open(io.BytesIO(raw));need(im.format=='PNG' and im.size==(900,600),'PNG format');im=im.convert('RGB');need(im.getpixel((230,130))==(24,79,113) and im.getpixel((340,180))==bg(p,340,180),'wrong original page coordinates')
 
@@ -50,6 +58,8 @@ def pixels(raw,p='PLAIN'):
             need(im.getpixel((230,y+dy))==expected,f'wrong stroke style y={y} offset={dy}')
 
     for pos,col in brush_samples(p):need(im.getpixel(pos)==col,f'wrong brush {p} {pos}')
+
+    for pos,col in ruler_samples(p):need(im.getpixel(pos)==col,f'wrong ruler {p} {pos}')
 
 def verify(d,m,api,paper='PLAIN'):
     ids=load(d/'ids.json');need(all(ids[k]==v for k,v in fields(m,api,paper).items()),'wrong lane');key,n=row(d,ids);raw=(d/'stopped.png').read_bytes();need(len(raw)==n and hashlib.sha256(raw).hexdigest()==key and raw==(d/'cold.png').read_bytes(),'private bytes');pixels(raw,paper)
@@ -75,6 +85,7 @@ def capture(d,api,m,paper):
         draw(180);w.tap(control('选择手记纸张'));w.tap(w.app(text=PAPERS[paper],**{'class':'android.widget.CheckedTextView'}));control('选择手记纸张',tag='selected-paper',text=PAPERS[paper]);select('砖红色');draw(260);select('粗线宽（24）');draw(340);select('海蓝色');draw(420);select('标准线宽（8）')
         for i,label in enumerate(BRUSHES):
             w.tap(control('选择手记笔刷'));w.tap(w.app(text=label,**{'class':'android.widget.CheckedTextView'}));control('选择手记笔刷',tag=f'brush-{i}',text=label);v=180+80*i;w.sh('input','swipe',*point(640,v),*point(720,v),'300')
+        w.tap(control('选择手记笔刷'));w.tap(w.app(text='钢笔',**{'class':'android.widget.CheckedTextView'}));select('两点直尺');w.sh('input','tap',*point(170,530));select('退出两点直尺');select('两点直尺');w.sh('input','tap',*point(240,460));w.sh('input','tap',*point(480,540));w.press('撤销');w.press('重做')
         w.press('加入笔记（私有）');observe('saved');put(d/'ids.json',ids)
         w.stage='force-stop';script=f'''p=$(pidof {APP}) || exit 11; echo BEFORE $p; am force-stop {APP} || exit 12; echo STOP 0; q=$(pidof {APP}); r=$?; [ "$r" = 1 ] && [ -z "$q" ] || exit 13; echo ABSENT 1''';(d/'stop.raw').write_bytes(w.cmd('shell','-n','-T',script));dbdir=d/'database';dbdir.mkdir();names=w.sh('run-as',APP,'ls','databases').splitlines();need(DB in names,'primary DB missing');
         for n in DB_FILES:

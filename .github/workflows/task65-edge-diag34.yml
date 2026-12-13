@@ -1,0 +1,64 @@
+name: Task65 API34 edge tap diagnostic (sealed pair reuse)
+on:
+  push:
+    branches: [candidate/task65-edge-diag34]
+permissions:
+  actions: read
+  contents: read
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+jobs:
+  diagnostic:
+    if: github.run_attempt == 1 && github.repository == 'supercubegame/todo-pocket-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Pin diagnostic parent and download original artifact by ID
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = 588324059a942779f46a0f452f890e027e3e3ff5
+          mkdir -p "$RUNNER_TEMP/worker-output" "$RUNNER_TEMP/ink65-pair"
+          gh api repos/supercubegame/todo-pocket-android/actions/artifacts/16669723120/zip > "$RUNNER_TEMP/pair.zip"
+          echo "a040e2280bd6c66a7c3c3c76fd3d15eec29995d993e7969c7b3573cccf22996d  $RUNNER_TEMP/pair.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/pair.zip" -d "$RUNNER_TEMP/ink65-pair"
+      - name: Provision pinned SDK layout for this isolated runner
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0 python3-pil
+          bash tools/task6466_prepare_emulator.sh
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check 2>&1 | tee "$RUNNER_TEMP/worker-output/accel.log"
+          grep -Ei '^KVM.*(installed and usable|is usable)' "$RUNNER_TEMP/worker-output/accel.log"
+      - uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          emulator-port: 5554
+          emulator-boot-timeout: 300
+          disable-animations: false
+          disable-linux-hw-accel: 'false'
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on
+          script: /usr/bin/python3 tools/ink65_host/edge_diag.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ink65-edge-diagnostic-api34-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/worker-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

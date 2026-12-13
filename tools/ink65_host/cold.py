@@ -102,7 +102,11 @@ def capture(d,api,m,paper):
         def snap(stage):
             control('手记画布');(d/('edge-'+stage+'.png')).write_bytes(w.cmd('exec-out','screencap','-p'))
         def segment():w.sh('input','swipe',*point(480,120),*point(580,120),'300')
-        segment();snap('under');w.tap(control('选择手记笔刷'));w.tap(w.app(text='荧光笔',**{'class':'android.widget.CheckedTextView'}));select('砖红色');select('粗线宽（24）');segment();snap('over');w.press('整笔擦除');w.sh('input','tap',*point(530,160));snap('erased');w.press('撤销');snap('undo');w.press('重做');snap('redo')
+        segment();snap('under');w.tap(control('选择手记笔刷'));w.tap(w.app(text='荧光笔',**{'class':'android.widget.CheckedTextView'}));select('砖红色');select('粗线宽（24）');segment();snap('over');original=tuple(map(int,point(530,160)))
+        def fresh(stage):return bounds(control('手记画布',tag='geom-'+stage))
+        pre=fresh('before-mode');button=w.app(tag='mode-button',text='整笔擦除');w.tap(button);post=fresh('after-mode');(d/'edge-armed.png').write_bytes(w.cmd('exec-out','screencap','-p'));geom={'original':original,'pre':pre,'post':post,'button':bounds(button)};put(d/'tap-provenance.json',geom)
+        import edge_probe
+        target=edge_probe.confirm(d,geom);w.sh('input','tap',*map(str,target));snap('erased');w.press('撤销');snap('undo');w.press('重做');snap('redo')
         w.press('加入笔记（私有）');observe('saved');put(d/'ids.json',ids)
         w.stage='force-stop';script=f'''p=$(pidof {APP}) || exit 11; echo BEFORE $p; am force-stop {APP} || exit 12; echo STOP 0; q=$(pidof {APP}); r=$?; [ "$r" = 1 ] && [ -z "$q" ] || exit 13; echo ABSENT 1''';(d/'stop.raw').write_bytes(w.cmd('shell','-n','-T',script));dbdir=d/'database';dbdir.mkdir();names=w.sh('run-as',APP,'ls','databases').splitlines();need(DB in names,'primary DB missing');
         for n in DB_FILES:

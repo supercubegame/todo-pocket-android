@@ -23,7 +23,7 @@ def legacy(d,api,m):
 def worker(api):
  m=load();d=T/'worker-output';d.mkdir(exist_ok=True);adb=['adb','-s','emulator-5554']
  with lane_trace.session(d,api,m,adb) as mark:run_cases(d,api,m,adb,mark)
-def run_cases(d,api,m,adb,mark):
+def run_cases(d,api,m,adb,mark,papers=None):
  for term,key in [('sdk','ro.build.version.sdk'),('qemu','ro.kernel.qemu')]: (d/(term+'.txt')).write_bytes(output(*adb,'shell','getprop',key))
  req((d/'sdk.txt').read_text().strip()==str(api) and (d/'qemu.txt').read_text().strip()=='1','wrong emulator');
  for r,id in [('app',pkg),('test',test)]:
@@ -32,7 +32,7 @@ def run_cases(d,api,m,adb,mark):
  for k in PLATES:(p/(k+'.png')).write_bytes(output(*adb,'exec-out','run-as',pkg,'cat','files/ink65-'+m['run']+'-'+m['nonce']+'/'+k+'.png'))
  legacy(d,api,m)
 
- for paper in cold.PAPERS:
+ for paper in (cold.PAPERS if papers is None else papers):
   mark(paper,'started')
   req(output(*adb,'shell','pm','clear',pkg).decode().strip()=='Success','fresh synthetic app data for '+paper)
   cold.capture(d/('cold-'+paper),api,m,paper)

@@ -49,7 +49,7 @@ def replay(d,api,m):
   if not case.exists():
    cases[p]={'status':'not_started' if states and p not in states else 'unverified'};errors.append(p+': no case evidence');continue
   try:
-   hashes[p]=cold.verify(case,m,api,p);cases[p]={'status':'pass'}
+   key=cold.verify(case,m,api,p);touch=cold.verify_touch(case,m,api,p);hashes[p]=key;cases[p]={'status':'pass','touch':touch}
    if states.get(p)!='pass':errors.append(p+': missing completed trace')
   except Exception as e:cases[p]={'status':'unverified','error':str(e)};errors.append(p+': '+str(e))
  return cases,hashes,errors

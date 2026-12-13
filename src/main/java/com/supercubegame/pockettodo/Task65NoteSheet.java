@@ -6,7 +6,7 @@ final class Task65NoteSheet {
   for(String name:new String[]{"画笔","整笔擦除","撤销","重做"}){Button b=new Button(activity);b.setText(name);if(name.equals("画笔"))b.setContentDescription("选择手记笔刷");b.setPadding(0,0,0,0);bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));b.setOnClickListener(v->{board.cancel();switch(name){case "画笔":{
       String[] labels={"钢笔","铅笔","马克笔","荧光笔"};Task65InkSession.Brush[] brushes={Task65InkSession.Brush.PEN,Task65InkSession.Brush.PENCIL,Task65InkSession.Brush.MARKER,Task65InkSession.Brush.HIGHLIGHTER};
       new AlertDialog.Builder(activity).setTitle("选择笔刷").setSingleChoiceItems(labels,Arrays.asList(brushes).indexOf(board.brush),(picker,i)->{board.brush=brushes[i];board.ruler=false;board.eraser=false;b.setText(labels[i]);board.invalidate();picker.dismiss();}).setNegativeButton("取消",null).show();return;}
-case "整笔擦除":board.ruler=false;board.eraser=true;break;case "撤销":board.model.undo();break;default:board.model.redo();}board.paintPage();});}
+case "整笔擦除":board.ruler=false;board.eraser=true;if(board.trace())android.util.Log.d("Ink65Touch","mode_button=erase");break;case "撤销":board.model.undo();break;default:board.model.redo();}board.paintPage();});}
   Button style=new Button(activity);style.setText("样式");style.setContentDescription("手记笔色和线宽");style.setPadding(0,0,0,0);bar.addView(style,new LinearLayout.LayoutParams(0,-2,1));
   style.setOnClickListener(v->{board.cancel();String[] choices={"海蓝色","砖红色","标准线宽（8）","粗线宽（24）",board.ruler?"退出两点直尺":"两点直尺"};
    String current=(board.inkColor==0xff184f71?choices[0]:choices[1])+" · "+(board.inkWidth==8?choices[2]:choices[3]);

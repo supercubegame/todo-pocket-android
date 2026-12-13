@@ -84,6 +84,10 @@ def verify(d,m,api,paper='PLAIN'):
         with Image.open(d/('edge-'+stage+'.png')) as f:frames.append([f.convert('RGB').getpixel(tuple(pt)) for pt in coords])
     edge_sequence(frames);return key
 
+def verify_touch(d,m,api,paper):
+    import edge_events
+    meta=load(d/'edge-window-meta.json');token=m['nonce']+str(api)+paper;need(meta['token']==token,'wrong case window');pid=(d/'stop.raw').read_text().splitlines()[0].split();need(pid==['BEFORE',meta['pid']],'wrong touch process');node=[n for n in ET.parse(d/'board.xml').iter('node') if n.get('package')==APP and n.get('content-desc')=='手记画布'];need(len(node)==1,'missing board geometry');x,y,r,b=bounds(node[0]);k=min((r-x)/900,(b-y)/600);screen=[round((x+r)/2+80*k),round((y+b)/2-140*k)];need(meta['screen']==screen,'wrong target');result=edge_events.parse((d/'edge-window.log').read_text(),token,meta['pid'],screen);need(result['confirmed'],'missing erase mode, wrong point, or no hit: '+str(result));need(not (d/'edge-disable-error.txt').exists(),'log switch cleanup failed');return result
+
 def capture(d,api,m,paper):
     d.mkdir();ids=fields(m,api,paper);w=Wire(d,m['nonce'],api)
     def control(desc,tag=None,**kw):return w.app(tag=tag,scroll=True,**{'content-desc':desc},**kw)
@@ -102,12 +106,27 @@ def capture(d,api,m,paper):
         def snap(stage):
             control('手记画布');(d/('edge-'+stage+'.png')).write_bytes(w.cmd('exec-out','screencap','-p'))
         def segment():w.sh('input','swipe',*point(480,120),*point(580,120),'300')
-        segment();snap('under');w.tap(control('选择手记笔刷'));w.tap(w.app(text='荧光笔',**{'class':'android.widget.CheckedTextView'}));select('砖红色');select('粗线宽（24）');segment();snap('over');w.press('整笔擦除');w.sh('input','tap',*point(530,160));snap('erased');w.press('撤销');snap('undo');w.press('重做');snap('redo')
+        segment();snap('under');w.tap(control('选择手记笔刷'));w.tap(w.app(text='荧光笔',**{'class':'android.widget.CheckedTextView'}));select('砖红色');select('粗线宽（24）');segment();snap('over');button=w.app(tag='edge-erase-button',text='整笔擦除');screen=tuple(map(int,point(530,160)));pid=w.sh('pidof',APP);need(pid.isdigit(),'one app PID');token=m['nonce']+str(api)+paper
+        put(d/'edge-window-meta.json',{'pid':pid,'token':token,'screen':screen});w.sh('setprop','log.tag.Ink65Touch','DEBUG');w.sh('log','-t','Ink65Gate','BEGIN'+token)
+        try:
+            w.tap(button);w.sh('input','tap',*map(str,screen))
+        finally:
+            import sys
+            failing=sys.exc_info()[0] is not None
+            try:
+                w.sh('log','-t','Ink65Gate','END'+token);(d/'edge-window.log').write_bytes(w.cmd('logcat','-d','-v','threadtime','-b','main','Ink65Gate:I','Ink65Touch:D','*:S'))
+            except Exception as exc:
+                (d/'edge-log-error.txt').write_text(str(exc))
+                if not failing:raise
+            finally:
+                try:w.sh('setprop','log.tag.Ink65Touch','SUPPRESS')
+                except Exception as exc:(d/'edge-disable-error.txt').write_text(str(exc))
+        snap('erased');w.press('撤销');snap('undo');w.press('重做');snap('redo')
         w.press('加入笔记（私有）');observe('saved');put(d/'ids.json',ids)
         w.stage='force-stop';script=f'''p=$(pidof {APP}) || exit 11; echo BEFORE $p; am force-stop {APP} || exit 12; echo STOP 0; q=$(pidof {APP}); r=$?; [ "$r" = 1 ] && [ -z "$q" ] || exit 13; echo ABSENT 1''';(d/'stop.raw').write_bytes(w.cmd('shell','-n','-T',script));dbdir=d/'database';dbdir.mkdir();names=w.sh('run-as',APP,'ls','databases').splitlines();need(DB in names,'primary DB missing');
         for n in DB_FILES:
             if n in names:(dbdir/n).write_bytes(w.private(APP,'databases/'+n))
         key,n=row(d,ids);file='files/media/'+key;(d/'stopped.png').write_bytes(w.private(APP,file));pixels((d/'stopped.png').read_bytes(),paper)
-        w.stage='cold-reopen';old._open_activity(w,ids['activity']);old._choose_note(w,1,ids['title'],ids['note']);observe('reopened');(d/'cold.pid').write_text(w.sh('pidof',APP));(d/'cold.png').write_bytes(w.private(APP,file));verify(d,m,api,paper)
+        w.stage='cold-reopen';old._open_activity(w,ids['activity']);old._choose_note(w,1,ids['title'],ids['note']);observe('reopened');(d/'cold.pid').write_text(w.sh('pidof',APP));(d/'cold.png').write_bytes(w.private(APP,file));verify(d,m,api,paper);verify_touch(d,m,api,paper)
     except Exception as exc:
         keep_failure(w,exc,traceback.format_exc());raise

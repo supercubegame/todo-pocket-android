@@ -9,6 +9,7 @@ def pixel_hash(im):
  r,g,b,a=im.convert('RGBA').split();return base64.b64encode(hashlib.sha256(Image.merge('RGBA',(a,r,g,b)).tobytes()).digest()).decode()
 def verify(folder,raw,api,run,nonce):
  require(api in (26,34) and re.fullmatch(r'[0-9]+-[1-9][0-9]*',run) and re.fullmatch('[a-f0-9]{32}',nonce),'identity');ls=[l.removeprefix('INSTRUMENTATION_RESULT: stream=') for l in raw.splitlines()];require([l for l in ls if l.startswith('INK65_PASS')]==[f'INK65_PASS api={api} run={run} nonce={nonce}'] and not any('INK65_FAIL' in l for l in ls),'final marker');require([l for l in ls if l.startswith('INSTRUMENTATION_CODE:')]==['INSTRUMENTATION_CODE: -1'],'instrumentation did not finish OK');require({p.name for p in folder.iterdir()}=={k+'.png' for k in PLATES},'unexpected files');seen={};papers={};inks={}
+ require([l for l in ls if l.startswith('INK65_ERASER')]==['INK65_ERASER release_sync_cancel_moveout_single_click PASS'],'missing synchronous release/cancel checks')
  stages=('open','cancel','draw','erase','undo','redo','dirty_discard','reopen_discard','dirty_back','reopen_back');dirty={'draw','undo','dirty_discard','dirty_back'}
  expected=[f"INK65_UI {k} strokes={2 if k in dirty else 1} probe={'ff184f71' if k in dirty else 'fffbfaf4'} seed=ff803020" for k in stages]
  require([x for x in ls if x.startswith('INK65_UI')]==expected,'missing, reordered or incorrect touch evidence')

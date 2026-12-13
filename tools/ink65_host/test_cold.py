@@ -12,6 +12,9 @@ class ColdControls(unittest.TestCase):
   for pos,color in cold.ruler_samples('PLAIN'):im.putpixel(pos,color)
   for j,label in enumerate(cold.BRUSHES):
    root=E.Element('hierarchy');E.SubElement(root,'node',{'package':cold.APP,'content-desc':'选择手记笔刷','text':label});E.ElementTree(root).write(d/f'brush-{j}.xml',encoding='utf-8')
+  for x in (305,325,345):im.putpixel((x,100),(24,79,113))
+  coords=[[x,0] for x in range(6)];cold.put(d/'edge-screen-points.json',coords)
+  for stage in cold.EDGE_STAGES:Image.new('RGB',(6,1),'red' if stage in ('over','undo') else 'blue').save(d/('edge-'+stage+'.png'))
   buf=io.BytesIO();im.save(buf,'PNG');raw=buf.getvalue();key=hashlib.sha256(raw).hexdigest();(d/'stopped.png').write_bytes(raw);(d/'cold.png').write_bytes(raw);(d/'cold.pid').write_text('321');(d/'stop.raw').write_text('BEFORE 211\nSTOP 0\nABSENT 1\n');self.dbpath=d/'database'/cold.DB;db=sqlite3.connect(self.dbpath);db.executescript('create table activities(id,title);create table notes(id,title,activity_id);create table media(id,mime,bytes);create table blocks(id,note_id,position,kind,text,asset_id,private);');db.execute('insert into activities values(1,?)',(i['activity'],));db.execute('insert into notes values(?,?,1)',('note',i['title']));db.execute('insert into media values(?,?,?)',(key,'image/png',len(raw)));db.executemany('insert into blocks values(?,?,?,?,?,?,?)',[('txt','note',0,'TEXT',i['body'],None,0),('img','note',1,'IMAGE','',key,1)]);db.commit();db.close()
   root=E.Element('hierarchy');E.SubElement(root,'node',{'package':cold.APP,'content-desc':'选择手记纸张','text':'素纸'});E.ElementTree(root).write(d/'selected-paper.xml',encoding='utf-8')
   for stage in ('saved','reopened'):

@@ -44,6 +44,11 @@ def ruler_samples(p):
         for dy in (-10,10):yield (x,yy+dy),bg(p,x,yy+dy)
     for x,y in ((145,305),(162,287),(177,300),(303,320)):yield (x,y),bg(p,x,y)
 
+EDGE_STAGES=('under','over','erased','undo','redo')
+def edge_sequence(frames):
+    need(len(frames)==5 and len(frames[0])==6,'incomplete erase frames');a,b,c,d,e=frames
+    need(all(x!=y for x,y in zip(a,b)) and c==a and d==b and e==a,'edge erase / history / layer mismatch')
+
 def pixels(raw,p='PLAIN'):
     im=Image.open(io.BytesIO(raw));need(im.format=='PNG' and im.size==(900,600),'PNG format');im=im.convert('RGB');need(im.getpixel((230,130))==(24,79,113) and im.getpixel((340,180))==bg(p,340,180),'wrong original page coordinates')
 
@@ -61,6 +66,9 @@ def pixels(raw,p='PLAIN'):
 
     for pos,col in ruler_samples(p):need(im.getpixel(pos)==col,f'wrong ruler {p} {pos}')
 
+    for x in (305,325,345):
+        for y in (100,110):need(im.getpixel((x,y))==((24,79,113) if y==100 else bg(p,x,y)),f'wrong final erased layer {x},{y}')
+
 def verify(d,m,api,paper='PLAIN'):
     ids=load(d/'ids.json');need(all(ids[k]==v for k,v in fields(m,api,paper).items()),'wrong lane');key,n=row(d,ids);raw=(d/'stopped.png').read_bytes();need(len(raw)==n and hashlib.sha256(raw).hexdigest()==key and raw==(d/'cold.png').read_bytes(),'private bytes');pixels(raw,paper)
     stop=(d/'stop.raw').read_text().splitlines();need(len(stop)==3 and re.fullmatch(r'BEFORE [1-9][0-9]*',stop[0]) and stop[1:]==['STOP 0','ABSENT 1'],'process absent');new=(d/'cold.pid').read_text().strip();need(re.fullmatch('[1-9][0-9]*',new) and new!=stop[0].split()[1],'fresh PID')
@@ -70,7 +78,11 @@ def verify(d,m,api,paper='PLAIN'):
     for stage in ('saved','reopened'):
         for suffix,desc,text,cls in [('note','note-selected-id',ids['note'],None),('privacy','note-image-privacy-'+ids['image'],'私有图片',None),('preview','note-image-'+ids['image'],None,'android.widget.ImageView')]:
             root=ET.parse(d/(stage+'-'+suffix+'.xml'));need(sum(node.get('package')==APP and node.get('content-desc')==desc and (text is None or node.get('text')==text) and (not cls or node.get('class')==cls) for node in root.iter('node'))==1,stage+' '+suffix)
-    return key
+    coords=load(d/'edge-screen-points.json');need(len(coords)==6 and len(set(map(tuple,coords)))==6,'invalid screen probes')
+    frames=[]
+    for stage in EDGE_STAGES:
+        with Image.open(d/('edge-'+stage+'.png')) as f:frames.append([f.convert('RGB').getpixel(tuple(pt)) for pt in coords])
+    edge_sequence(frames);return key
 
 def capture(d,api,m,paper):
     d.mkdir();ids=fields(m,api,paper);w=Wire(d,m['nonce'],api)
@@ -86,6 +98,11 @@ def capture(d,api,m,paper):
         for i,label in enumerate(BRUSHES):
             w.tap(control('选择手记笔刷'));w.tap(w.app(text=label,**{'class':'android.widget.CheckedTextView'}));control('选择手记笔刷',tag=f'brush-{i}',text=label);v=180+80*i;w.sh('input','swipe',*point(640,v),*point(720,v),'300')
         w.tap(control('选择手记笔刷'));w.tap(w.app(text='钢笔',**{'class':'android.widget.CheckedTextView'}));select('两点直尺');w.sh('input','tap',*point(170,530));select('退出两点直尺');select('两点直尺');w.sh('input','tap',*point(240,460));w.sh('input','tap',*point(480,540));w.press('撤销');w.press('重做')
+        select('退出两点直尺');coords=[list(map(int,point(2*xx-120,2*yy-80))) for xx in (305,325,345) for yy in (100,110)];put(d/'edge-screen-points.json',coords)
+        def snap(stage):
+            control('手记画布');(d/('edge-'+stage+'.png')).write_bytes(w.cmd('exec-out','screencap','-p'))
+        def segment():w.sh('input','swipe',*point(480,120),*point(580,120),'300')
+        segment();snap('under');w.tap(control('选择手记笔刷'));w.tap(w.app(text='荧光笔',**{'class':'android.widget.CheckedTextView'}));select('砖红色');select('粗线宽（24）');segment();snap('over');w.press('整笔擦除');w.sh('input','tap',*point(530,160));snap('erased');w.press('撤销');snap('undo');w.press('重做');snap('redo')
         w.press('加入笔记（私有）');observe('saved');put(d/'ids.json',ids)
         w.stage='force-stop';script=f'''p=$(pidof {APP}) || exit 11; echo BEFORE $p; am force-stop {APP} || exit 12; echo STOP 0; q=$(pidof {APP}); r=$?; [ "$r" = 1 ] && [ -z "$q" ] || exit 13; echo ABSENT 1''';(d/'stop.raw').write_bytes(w.cmd('shell','-n','-T',script));dbdir=d/'database';dbdir.mkdir();names=w.sh('run-as',APP,'ls','databases').splitlines();need(DB in names,'primary DB missing');
         for n in DB_FILES:

@@ -6,6 +6,7 @@ import java.util.*;
 public final class Task65InkSession {
     public static final int W=900,H=600;
     public enum Brush { PEN, PENCIL, MARKER, HIGHLIGHTER }
+    static double drawnWidth(Brush b,double width){return width*(b==Brush.HIGHLIGHTER?2:b==Brush.MARKER?1.45:1);}
     public static final class Point {
         public final double x,y;
         public Point(double x,double y){if(!(x>=0 && x<W && y>=0 && y<H))throw new IllegalArgumentException("outside canvas");this.x=x;this.y=y;}
@@ -31,7 +32,7 @@ public final class Task65InkSession {
     private boolean transfer(Deque<Edit> a,Deque<Edit>b,boolean f){if(a.isEmpty())return false;Edit e=a.pop();apply(e,f);b.push(e);return true;}
     public boolean undo(){return transfer(undo,redo,false);} public boolean redo(){return transfer(redo,undo,true);}
     private static double dist(Point p,Point a,Point b){double u=b.x-a.x,v=b.y-a.y,n=u*u+v*v,t=n==0?0:Math.min(1,Math.max(0,((p.x-a.x)*u+(p.y-a.y)*v)/n));return Math.hypot(p.x-a.x-t*u,p.y-a.y-t*v);}
-    public boolean eraseAt(Point p,double radius){if(!(radius>=0 && Double.isFinite(radius)))throw new IllegalArgumentException();for(int i=strokes.size()-1;i>=0;i--){Stroke s=strokes.get(i);for(int j=0;j<s.points.size();j++){if(dist(p,s.points.get(Math.max(j-1,0)),s.points.get(j))<=radius+s.width/2){Edit e=new Edit(s,i,false);apply(e,true);undo.push(e);redo.clear();return true;}}}return false;}
+    public boolean eraseAt(Point p,double radius){if(!(radius>=0 && Double.isFinite(radius)))throw new IllegalArgumentException();for(int i=strokes.size()-1;i>=0;i--){Stroke s=strokes.get(i);for(int j=0;j<s.points.size();j++){if(dist(p,s.points.get(Math.max(j-1,0)),s.points.get(j))<=radius+drawnWidth(s.brush,s.width)/2){Edit e=new Edit(s,i,false);apply(e,true);undo.push(e);redo.clear();return true;}}}return false;}
     public List<Stroke> snapshot(){return Collections.unmodifiableList(new ArrayList<>(strokes));}
     public void discard(){strokes.clear();strokes.addAll(original);undo.clear();redo.clear();zoom(1);}
 }

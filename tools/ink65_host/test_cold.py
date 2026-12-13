@@ -8,6 +8,9 @@ class ColdControls(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.d=d=Path(self.tmp.name);self.m=m={'run':'17-1','nonce':'a'*32};self.ids=i=dict(cold.fields(m,26),note='note',image='img',text_id='txt');cold.put(d/'ids.json',i);(d/'database').mkdir();im=Image.new('RGB',(900,600),(251,250,244));
   for y,col,width in [(130,(24,79,113),8),(170,(168,67,50),8),(210,(168,67,50),24),(250,(24,79,113),24)]:ImageDraw.Draw(im).line((210,y,250,y),fill=col,width=width)
+  for pos,color in cold.brush_samples('PLAIN'):im.putpixel(pos,color)
+  for j,label in enumerate(cold.BRUSHES):
+   root=E.Element('hierarchy');E.SubElement(root,'node',{'package':cold.APP,'content-desc':'选择手记笔刷','text':label});E.ElementTree(root).write(d/f'brush-{j}.xml',encoding='utf-8')
   buf=io.BytesIO();im.save(buf,'PNG');raw=buf.getvalue();key=hashlib.sha256(raw).hexdigest();(d/'stopped.png').write_bytes(raw);(d/'cold.png').write_bytes(raw);(d/'cold.pid').write_text('321');(d/'stop.raw').write_text('BEFORE 211\nSTOP 0\nABSENT 1\n');self.dbpath=d/'database'/cold.DB;db=sqlite3.connect(self.dbpath);db.executescript('create table activities(id,title);create table notes(id,title,activity_id);create table media(id,mime,bytes);create table blocks(id,note_id,position,kind,text,asset_id,private);');db.execute('insert into activities values(1,?)',(i['activity'],));db.execute('insert into notes values(?,?,1)',('note',i['title']));db.execute('insert into media values(?,?,?)',(key,'image/png',len(raw)));db.executemany('insert into blocks values(?,?,?,?,?,?,?)',[('txt','note',0,'TEXT',i['body'],None,0),('img','note',1,'IMAGE','',key,1)]);db.commit();db.close()
   root=E.Element('hierarchy');E.SubElement(root,'node',{'package':cold.APP,'content-desc':'选择手记纸张','text':'素纸'});E.ElementTree(root).write(d/'selected-paper.xml',encoding='utf-8')
   for stage in ('saved','reopened'):

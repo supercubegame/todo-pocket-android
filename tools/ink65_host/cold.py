@@ -28,6 +28,14 @@ def row(d,ids):
             bs=db.execute('select id,kind,text,asset_id,private from blocks where note_id=? order by position',(ids['note'],)).fetchall();need(len(bs)==2 and bs[0][:4]==(ids['text_id'],'TEXT',ids['body'],None) and bs[1][:2]==(ids['image'],'IMAGE') and bs[1][4]==1,'wrong blocks/privacy'); key=bs[1][3];need(re.fullmatch('[0-9a-f]{64}',key),'media id');return key,db.execute('select bytes from media where id=? and mime=?',(key,'image/png')).fetchone()[0]
         finally:db.close()
 
+BRUSHES=('钢笔','铅笔','马克笔','荧光笔')
+def brush_samples(p):
+    for i,y in enumerate((130,170,210,250)):
+        for x in range(395,406):
+            for dy in (0,14):
+                pos=(x,y+dy);base=bg(p,*pos);a=(255,80+(x*71+y*29)%131,196,82)[i] if dy==0 else 0
+                yield pos,tuple((v*a+b*(255-a)+127)//255 for v,b in zip((24,79,113),base))
+
 def pixels(raw,p='PLAIN'):
     im=Image.open(io.BytesIO(raw));need(im.format=='PNG' and im.size==(900,600),'PNG format');im=im.convert('RGB');need(im.getpixel((230,130))==(24,79,113) and im.getpixel((340,180))==bg(p,340,180),'wrong original page coordinates')
 
@@ -41,9 +49,13 @@ def pixels(raw,p='PLAIN'):
             expected=ink if dy==0 or (wide and abs(dy)==8) else bg(p,230,y+dy)
             need(im.getpixel((230,y+dy))==expected,f'wrong stroke style y={y} offset={dy}')
 
+    for pos,col in brush_samples(p):need(im.getpixel(pos)==col,f'wrong brush {p} {pos}')
+
 def verify(d,m,api,paper='PLAIN'):
     ids=load(d/'ids.json');need(all(ids[k]==v for k,v in fields(m,api,paper).items()),'wrong lane');key,n=row(d,ids);raw=(d/'stopped.png').read_bytes();need(len(raw)==n and hashlib.sha256(raw).hexdigest()==key and raw==(d/'cold.png').read_bytes(),'private bytes');pixels(raw,paper)
     stop=(d/'stop.raw').read_text().splitlines();need(len(stop)==3 and re.fullmatch(r'BEFORE [1-9][0-9]*',stop[0]) and stop[1:]==['STOP 0','ABSENT 1'],'process absent');new=(d/'cold.pid').read_text().strip();need(re.fullmatch('[1-9][0-9]*',new) and new!=stop[0].split()[1],'fresh PID')
+    for i,label in enumerate(BRUSHES):
+        tree=ET.parse(d/f'brush-{i}.xml');need(sum(n.get('package')==APP and n.get('content-desc')=='选择手记笔刷' and n.get('text')==label for n in tree.iter('node'))==1,'brush selection '+label)
     selector=ET.parse(d/'selected-paper.xml');need(sum(n.get('package')==APP and n.get('content-desc')=='选择手记纸张' and n.get('text')==PAPERS[paper] for n in selector.iter('node'))==1,'saved paper choice XML')
     for stage in ('saved','reopened'):
         for suffix,desc,text,cls in [('note','note-selected-id',ids['note'],None),('privacy','note-image-privacy-'+ids['image'],'私有图片',None),('preview','note-image-'+ids['image'],None,'android.widget.ImageView')]:
@@ -60,7 +72,10 @@ def capture(d,api,m,paper):
         w.stage='ordinary-note-ink';w.tap(control('note-ink-open','entry'));w.tap(control('切换画布倍率'));w.tap(control('视口右移'));w.tap(control('视口下移'));x,y,r,b=bounds(control('手记画布','board'));k=min((r-x)/900,(b-y)/600);need(k>0,'canvas bounds');point=lambda u,v:(str(round((x+r)/2+(u-450)*k)),str(round((y+b)/2+(v-300)*k)));draw=lambda v:w.sh('input','swipe',*point(300,v),*point(380,v),'300')
         def select(label):
             w.tap(control('手记笔色和线宽'));w.press(label);control('手记画布')
-        draw(180);w.tap(control('选择手记纸张'));w.tap(w.app(text=PAPERS[paper],**{'class':'android.widget.CheckedTextView'}));control('选择手记纸张',tag='selected-paper',text=PAPERS[paper]);select('砖红色');draw(260);select('粗线宽（24）');draw(340);select('海蓝色');draw(420);w.press('加入笔记（私有）');observe('saved');put(d/'ids.json',ids)
+        draw(180);w.tap(control('选择手记纸张'));w.tap(w.app(text=PAPERS[paper],**{'class':'android.widget.CheckedTextView'}));control('选择手记纸张',tag='selected-paper',text=PAPERS[paper]);select('砖红色');draw(260);select('粗线宽（24）');draw(340);select('海蓝色');draw(420);select('标准线宽（8）')
+        for i,label in enumerate(BRUSHES):
+            w.tap(control('选择手记笔刷'));w.tap(w.app(text=label,**{'class':'android.widget.CheckedTextView'}));control('选择手记笔刷',tag=f'brush-{i}',text=label);v=180+80*i;w.sh('input','swipe',*point(640,v),*point(720,v),'300')
+        w.press('加入笔记（私有）');observe('saved');put(d/'ids.json',ids)
         w.stage='force-stop';script=f'''p=$(pidof {APP}) || exit 11; echo BEFORE $p; am force-stop {APP} || exit 12; echo STOP 0; q=$(pidof {APP}); r=$?; [ "$r" = 1 ] && [ -z "$q" ] || exit 13; echo ABSENT 1''';(d/'stop.raw').write_bytes(w.cmd('shell','-n','-T',script));dbdir=d/'database';dbdir.mkdir();names=w.sh('run-as',APP,'ls','databases').splitlines();need(DB in names,'primary DB missing');
         for n in DB_FILES:
             if n in names:(dbdir/n).write_bytes(w.private(APP,'databases/'+n))

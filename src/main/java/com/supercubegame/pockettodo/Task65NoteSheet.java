@@ -3,7 +3,10 @@ import android.app.*;import android.widget.*;import java.util.*;import java.util
 final class Task65NoteSheet {
  static AlertDialog show(Activity activity,BiConsumer<Task65InkRaster.Paper,List<Task65InkSession.Stroke>> save){
   LinearLayout layout=new LinearLayout(activity);layout.setOrientation(1);Task65InkBoard board=new Task65InkBoard(activity,Collections.emptyList());board.setTag("ink-note-board");LinearLayout bar=new LinearLayout(activity);layout.addView(bar);int h=(int)(activity.getResources().getDisplayMetrics().density*210+.5f);layout.addView(board,new LinearLayout.LayoutParams(-1,h));
-  for(String name:new String[]{"画笔","整笔擦除","撤销","重做"}){Button b=new Button(activity);b.setText(name);b.setPadding(0,0,0,0);bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));b.setOnClickListener(v->{board.cancel();switch(name){case "画笔":board.eraser=false;break;case "整笔擦除":board.eraser=true;break;case "撤销":board.model.undo();break;default:board.model.redo();}board.paintPage();});}
+  for(String name:new String[]{"画笔","整笔擦除","撤销","重做"}){Button b=new Button(activity);b.setText(name);if(name.equals("画笔"))b.setContentDescription("选择手记笔刷");b.setPadding(0,0,0,0);bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));b.setOnClickListener(v->{board.cancel();switch(name){case "画笔":{
+      String[] labels={"钢笔","铅笔","马克笔","荧光笔"};Task65InkSession.Brush[] brushes={Task65InkSession.Brush.PEN,Task65InkSession.Brush.PENCIL,Task65InkSession.Brush.MARKER,Task65InkSession.Brush.HIGHLIGHTER};
+      new AlertDialog.Builder(activity).setTitle("选择笔刷").setSingleChoiceItems(labels,Arrays.asList(brushes).indexOf(board.brush),(picker,i)->{board.brush=brushes[i];board.eraser=false;b.setText(labels[i]);board.invalidate();picker.dismiss();}).setNegativeButton("取消",null).show();return;}
+case "整笔擦除":board.eraser=true;break;case "撤销":board.model.undo();break;default:board.model.redo();}board.paintPage();});}
   Button style=new Button(activity);style.setText("样式");style.setContentDescription("手记笔色和线宽");style.setPadding(0,0,0,0);bar.addView(style,new LinearLayout.LayoutParams(0,-2,1));
   style.setOnClickListener(v->{board.cancel();String[] choices={"海蓝色","砖红色","标准线宽（8）","粗线宽（24）"};
    String current=(board.inkColor==0xff184f71?choices[0]:choices[1])+" · "+(board.inkWidth==8?choices[2]:choices[3]);

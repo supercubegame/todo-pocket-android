@@ -8,6 +8,7 @@ public final class Task65RasterInstrumentation extends Instrumentation {
  private static byte[] rgbDigest(Bitmap im,int x,int y,int w,int h)throws Exception{MessageDigest d=MessageDigest.getInstance("SHA-256");int[] line=new int[w];for(int i=0;i<h;i++){im.getPixels(line,0,w,x,y+i,w,1);for(int pixel:line){d.update((byte)(pixel>>>24));d.update((byte)(pixel>>>16));d.update((byte)(pixel>>>8));d.update((byte)pixel);}}return d.digest();}
  public void onStart(){Bundle reply=new Bundle();StringBuilder log=new StringBuilder();try{
  String run=args.getString("task65Run"),token=args.getString("task65Nonce");need(run!=null&&run.matches("[0-9]+-[1-9][0-9]*")&&token!=null&&token.matches("[0-9a-f]{32}"),"missing run identity");need(Integer.toString(Build.VERSION.SDK_INT).equals(args.getString("task65Api")),"unexpected API");
+ new Task65TouchChecks(this,log).run();
  Path dir=getTargetContext().getFilesDir().toPath().resolve("ink65-"+run+"-"+token);Files.createDirectory(dir);Task65InkSession model=new Task65InkSession(Collections.emptyList());model.zoom(2);model.pan(500,260);
  List<Point> ps=Arrays.asList(model.fromView(100,100),model.fromView(240,100),model.fromView(360,260),model.fromView(520,130));List<Point> direct=Arrays.asList(new Point(300,180),new Point(370,180),new Point(430,260),new Point(510,195));
  for(Task65InkRaster.Paper p:Task65InkRaster.Paper.values())for(Brush b:Brush.values()){

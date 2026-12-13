@@ -29,7 +29,7 @@ def run_cases(d,api,m,adb,mark):
  for r,id in [('app',pkg),('test',test)]:
   sp.run([*adb,'install','-t','-r',str(pair/(r+'.apk'))],check=True);paths=output(*adb,'shell','pm','path',id).decode().strip().splitlines();req(len(paths)==1 and paths[0].startswith('package:/'),'installed package path');(d/(r+'.apk')).write_bytes(output(*adb,'exec-out','cat',paths[0][8:]));req(sha(d/(r+'.apk'))==m['hashes'][r],'wrong installed package');
  cp=sp.run([*adb,'shell','am','instrument','-w','-r','-e','task65Run',m['run'],'-e','task65Api',str(api),'-e','task65Nonce',m['nonce'],test+'/'+runner],stdout=sp.PIPE,stderr=sp.STDOUT,timeout=150);(d/'runner.raw').write_bytes(cp.stdout);req(cp.returncode==0 and b'INK65_FAIL' not in cp.stdout,'runner failure');p=d/'png';p.mkdir();
- for k in ('before.zip','fresh.zip','share-private.png','provider.zip'):(d/k).write_bytes(output(*adb,'exec-out','run-as',pkg,'cat','files/ink65-'+m['run']+'-'+m['nonce']+'/'+k))
+ for k in ('before.zip','fresh.zip','share-private.png','provider.zip','session-b-approved.zip','session-b-survivor.zip'):(d/k).write_bytes(output(*adb,'exec-out','run-as',pkg,'cat','files/ink65-'+m['run']+'-'+m['nonce']+'/'+k))
  for k in PLATES:(p/(k+'.png')).write_bytes(output(*adb,'exec-out','run-as',pkg,'cat','files/ink65-'+m['run']+'-'+m['nonce']+'/'+k+'.png'))
  legacy(d,api,m)
 

@@ -15,3 +15,10 @@ def check(d,api,m):
  if delivered!=(d/'fresh.zip').read_bytes():raise ValueError('delivered ZIP bytes differ')
  receipts=[x for x in (d/'runner.raw').read_text().splitlines() if x.startswith('INK65_HANDOFF')]
  if receipts!=[f"INK65_HANDOFF readonly_zip aborted_uri PASS api={api} nonce={m['nonce']} bytes={len(delivered)}"]:raise ValueError('wrong handoff receipt')
+
+ b=(d/'session-b-approved.zip').read_bytes();live=(d/'session-b-survivor.zip').read_bytes()
+ if live!=b or live==delivered:raise ValueError('session isolation bytes')
+ with zipfile.ZipFile(d/'session-b-survivor.zip') as z:
+  if z.namelist()!=['notes.md'] or z.read('notes.md')!=('# Pocket Todo\n\nOtherPublic'+str(api)+m['nonce']+'\n\n').encode():raise ValueError('session B selected text')
+ sessions=[x for x in (d/'runner.raw').read_text().splitlines() if x.startswith('INK65_SESSIONS')]
+ if sessions!=[f"INK65_SESSIONS distinct abort_a_preserves_b both_closed PASS api={api} nonce={m['nonce']}"]:raise ValueError('wrong session isolation receipt')

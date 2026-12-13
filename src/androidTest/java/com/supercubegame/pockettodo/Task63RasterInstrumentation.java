@@ -1,5 +1,5 @@
 package com.supercubegame.pockettodo;
-import android.app.*;import android.os.*;import android.graphics.*;import java.util.*;import java.io.*;import java.security.*;import java.nio.file.*;
+import android.app.*;import android.os.*;import android.graphics.Bitmap;import android.graphics.BitmapFactory;import java.util.*;import java.io.*;import java.security.*;import java.nio.file.Files;import java.nio.file.Path;import java.nio.file.StandardOpenOption;
 import static com.supercubegame.pockettodo.Task63LayoutPreset.*;
 public final class Task63RasterInstrumentation extends Instrumentation {
  private Bundle args;

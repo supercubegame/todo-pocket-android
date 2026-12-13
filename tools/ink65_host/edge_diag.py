@@ -5,7 +5,7 @@ def source():
  m=json.loads((h.pair/'pair.json').read_bytes());h.req((m['commit'],m['tree'],m['run'],m['hashes'])==(S,TREE,'49099021866-1',H) and all(h.sha(h.pair/(r+'.apk'))==H[r] for r in H),'original pair mismatch');return m
 
 def run():
- src=source();ident=h.identity();h.req(os.environ['GITHUB_RUN_ATTEMPT']=='1' and ident['run']!=src['run'],'diagnostic identity');m=dict(src,run=ident['run'],nonce=uuid.uuid4().hex);d=h.T/'worker-output';d.mkdir(exist_ok=True);adb=['adb','-s','emulator-5554'];rec={'source':src,'diagnostic':ident,'nonce':m['nonce'],'first_failure':None,'release_ready':False,'status':'incomplete'}
+ src=source();ident=h.identity();h.req(os.environ['GITHUB_RUN_ATTEMPT']=='1' and ident['run']!=src['run'],'diagnostic identity');m=dict(src,run=ident['run'],nonce=uuid.uuid4().hex);d=h.T/'worker-output';d.mkdir(exist_ok=True);adb=['adb','-s','emulator-5554'];rec={'path':os.environ['EDGE_PATH'],'source':src,'diagnostic':ident,'nonce':m['nonce'],'first_failure':None,'release_ready':False,'status':'incomplete'}
  try:
   with h.lane_trace.session(d,34,m,adb) as mark:h.run_cases(d,34,m,adb,mark,('PLAIN',))
   h.cold.verify(d/'cold-PLAIN',m,34,'PLAIN');rec['status']='passed_this_single_case_only'

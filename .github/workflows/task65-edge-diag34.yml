@@ -10,6 +10,12 @@ env:
 jobs:
   diagnostic:
     if: github.run_attempt == 1 && github.repository == 'supercubegame/todo-pocket-android'
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [immediate, observed]
+    env:
+      EDGE_PATH: ${{ matrix.path }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -23,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = 588324059a942779f46a0f452f890e027e3e3ff5
+          test "$(git show -s --format=%P HEAD)" = 4455deb268a86a6632f39243a2e9c6022fec8991
           mkdir -p "$RUNNER_TEMP/worker-output" "$RUNNER_TEMP/ink65-pair"
           gh api repos/supercubegame/todo-pocket-android/actions/artifacts/16669723120/zip > "$RUNNER_TEMP/pair.zip"
           echo "a040e2280bd6c66a7c3c3c76fd3d15eec29995d993e7969c7b3573cccf22996d  $RUNNER_TEMP/pair.zip" | sha256sum -c -
@@ -57,7 +63,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: ink65-edge-diagnostic-api34-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ink65-edge-api34-${{ matrix.path }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/worker-output/
           if-no-files-found: error
           compression-level: 0

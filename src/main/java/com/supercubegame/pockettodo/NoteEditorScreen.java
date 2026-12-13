@@ -721,9 +721,9 @@ public final class NoteEditorScreen {
         probe.recycle();return checked.outMimeType;
     }
     private void openInk(State s){
-        Task65NoteSheet.show(host.activity, strokes->{
+        Task65NoteSheet.show(host.activity, (paper,strokes)->{
             final java.util.concurrent.atomic.AtomicReference<Throwable> failure=new java.util.concurrent.atomic.AtomicReference<>();
-            host.work(()->{try{Task65NoteSave.append(host.db,s.media,activityId,s.noteId,s.blocks,strokes);return true;}
+            host.work(()->{try{Task65NoteSave.append(host.db,s.media,activityId,s.noteId,s.blocks,paper,strokes);return true;}
                 catch(IOException|RuntimeException e){failure.set(e);throw e;}},ignored->load(),()->host.message(NoteImageImport.feedback(failure.get()),true));
         });
     }

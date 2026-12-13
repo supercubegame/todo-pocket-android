@@ -29,12 +29,15 @@ def worker(api):
  cp=sp.run([*adb,'shell','am','instrument','-w','-r','-e','task65Run',m['run'],'-e','task65Api',str(api),'-e','task65Nonce',m['nonce'],test+'/'+runner],stdout=sp.PIPE,stderr=sp.STDOUT,timeout=150);(d/'runner.raw').write_bytes(cp.stdout);req(cp.returncode==0 and b'INK65_FAIL' not in cp.stdout,'runner failure');p=d/'png';p.mkdir();
  for k in PLATES:(p/(k+'.png')).write_bytes(output(*adb,'exec-out','run-as',pkg,'cat','files/ink65-'+m['run']+'-'+m['nonce']+'/'+k+'.png'))
  legacy(d,api,m)
- cold.capture(d/'cold',api,m)
+
+ for paper in cold.PAPERS:
+  req(output(*adb,'shell','pm','clear',pkg).decode().strip()=='Success','fresh synthetic app data for '+paper)
+  cold.capture(d/('cold-'+paper),api,m,paper)
 def report():
  m=load();rows={};errors={};cold_rows={}
  for api in (26,34):
   try:
-   d=T/'workers'/('ink65-api'+str(api)+'-'+m['run']);rows[str(api)]=legacy(d,api,m);cold_rows[str(api)]=cold.verify(d/'cold',m,api)
+   d=T/'workers'/('ink65-api'+str(api)+'-'+m['run']);rows[str(api)]=legacy(d,api,m);cold_rows[str(api)]={p:cold.verify(d/('cold-'+p),m,api,p) for p in cold.PAPERS}
   except Exception as e:errors[str(api)]=str(e)
  save(T/'ink65-report.json',dict(source=m,lanes=rows,cold_private_png=cold_rows,errors=errors,status='FAIL' if errors else 'PASS',release_ready=False));req(not errors,str(errors))
 if __name__=='__main__':{'seal':seal,'worker':lambda:worker(int(os.environ['API'])),'report':report}[sys.argv[1]]()

@@ -10,3 +10,8 @@ def check(d,api,m):
  for name in ('before.zip','fresh.zip'):
   with zipfile.ZipFile(d/name) as z:
    if z.namelist()!=['notes.md'] or z.read('notes.md')!=wanted:raise ValueError('share ZIP content '+name)
+
+ delivered=(d/'provider.zip').read_bytes()
+ if delivered!=(d/'fresh.zip').read_bytes():raise ValueError('delivered ZIP bytes differ')
+ receipts=[x for x in (d/'runner.raw').read_text().splitlines() if x.startswith('INK65_HANDOFF')]
+ if receipts!=[f"INK65_HANDOFF readonly_zip aborted_uri PASS api={api} nonce={m['nonce']} bytes={len(delivered)}"]:raise ValueError('wrong handoff receipt')

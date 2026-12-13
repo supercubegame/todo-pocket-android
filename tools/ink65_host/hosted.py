@@ -1,5 +1,6 @@
 from pathlib import Path
 import os,json,subprocess as sp,hashlib,re,uuid,sys,shutil
+import cold
 from verify_pull import verify,PLATES
 T=Path(os.environ['RUNNER_TEMP']);pair=T/'ink65-pair';pkg='com.supercubegame.pockettodo.v12.preview';test=pkg+'.test';runner='com.supercubegame.pockettodo.Task65RasterInstrumentation'
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -17,7 +18,7 @@ def seal():
  save(pair/'pair.json',dict(**ident,hashes=hashes,nonce=uuid.uuid4().hex))
 def load():
  m=json.loads((pair/'pair.json').read_text());req(all(m[k]==v for k,v in identity().items()),'wrong source/run');req(re.fullmatch(r'[a-f0-9]{32}',m['nonce']),'nonce');req(all(sha(pair/(r+'.apk'))==m['hashes'][r] for r in ('app','test')),'pair mismatch');return m
-def replay(d,api,m):
+def legacy(d,api,m):
  req((d/'sdk.txt').read_text().strip()==str(api) and (d/'qemu.txt').read_text().strip()=='1','device identity');req(all((d/(r+'.apk')).read_bytes()==(pair/(r+'.apk')).read_bytes() for r in ('app','test')),'installed readback');return verify(d/'png',(d/'runner.raw').read_text(),api,m['run'],m['nonce'])
 def worker(api):
  m=load();d=T/'worker-output';d.mkdir(exist_ok=True); adb=['adb','-s','emulator-5554'];
@@ -27,11 +28,13 @@ def worker(api):
   sp.run([*adb,'install','-t','-r',str(pair/(r+'.apk'))],check=True);paths=output(*adb,'shell','pm','path',id).decode().strip().splitlines();req(len(paths)==1 and paths[0].startswith('package:/'),'installed package path');(d/(r+'.apk')).write_bytes(output(*adb,'exec-out','cat',paths[0][8:]));req(sha(d/(r+'.apk'))==m['hashes'][r],'wrong installed package');
  cp=sp.run([*adb,'shell','am','instrument','-w','-r','-e','task65Run',m['run'],'-e','task65Api',str(api),'-e','task65Nonce',m['nonce'],test+'/'+runner],stdout=sp.PIPE,stderr=sp.STDOUT,timeout=150);(d/'runner.raw').write_bytes(cp.stdout);req(cp.returncode==0 and b'INK65_FAIL' not in cp.stdout,'runner failure');p=d/'png';p.mkdir();
  for k in PLATES:(p/(k+'.png')).write_bytes(output(*adb,'exec-out','run-as',pkg,'cat','files/ink65-'+m['run']+'-'+m['nonce']+'/'+k+'.png'))
- replay(d,api,m)
+ legacy(d,api,m)
+ cold.capture(d/'cold',api,m)
 def report():
- m=load();rows={};errors={}
+ m=load();rows={};errors={};cold_rows={}
  for api in (26,34):
-  try:rows[str(api)]=replay(T/'workers'/('ink65-api'+str(api)+'-'+m['run']),api,m)
+  try:
+   d=T/'workers'/('ink65-api'+str(api)+'-'+m['run']);rows[str(api)]=legacy(d,api,m);cold_rows[str(api)]=cold.verify(d/'cold',m,api)
   except Exception as e:errors[str(api)]=str(e)
- save(T/'ink65-report.json',dict(source=m,lanes=rows,errors=errors,status='FAIL' if errors else 'PASS',release_ready=False));req(not errors,str(errors))
+ save(T/'ink65-report.json',dict(source=m,lanes=rows,cold_private_png=cold_rows,errors=errors,status='FAIL' if errors else 'PASS',release_ready=False));req(not errors,str(errors))
 if __name__=='__main__':{'seal':seal,'worker':lambda:worker(int(os.environ['API'])),'report':report}[sys.argv[1]]()

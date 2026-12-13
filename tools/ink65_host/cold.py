@@ -1,0 +1,50 @@
+"""Ordinary MainActivity only. No setup SQL, app relaunch helper after cold open, or retry."""
+import sys,re,sqlite3,tempfile,shutil,hashlib,io,traceback
+from pathlib import Path
+from xml.etree import ElementTree as ET
+from PIL import Image
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import r16_device as old
+from r5_photo_device import Wire,keep_failure
+from r5_photo_contract import APP,DB,DB_FILES,need,put,load,bounds
+
+def fields(m,api):
+    return {'run':m['run'],'nonce':m['nonce'],'api':api,'activity':'InkAct'+m['nonce'][:8]+str(api),'title':'InkNote'+m['nonce'][:8],'body':'InkText'+m['nonce'][:8]}
+
+def row(d,ids):
+    with tempfile.TemporaryDirectory() as tmp:
+        for n in (d/'database').iterdir():
+            need(n.name in DB_FILES,'unknown db companion');shutil.copy(n,tmp)
+        db=sqlite3.connect('file:'+str(Path(tmp)/DB)+'?mode=ro',uri=True)
+        try:
+            need(db.execute('pragma integrity_check').fetchall()==[('ok',)],'SQLite integrity')
+            notes=db.execute('select n.title,a.title from notes n join activities a on n.activity_id=a.id where n.id=?',(ids['note'],)).fetchall();need(notes==[(ids['title'],ids['activity'])],'owner/note')
+            bs=db.execute('select id,kind,text,asset_id,private from blocks where note_id=? order by position',(ids['note'],)).fetchall();need(len(bs)==2 and bs[0][:4]==(ids['text_id'],'TEXT',ids['body'],None) and bs[1][:2]==(ids['image'],'IMAGE') and bs[1][4]==1,'wrong blocks/privacy'); key=bs[1][3];need(re.fullmatch('[0-9a-f]{64}',key),'media id');return key,db.execute('select bytes from media where id=? and mime=?',(key,'image/png')).fetchone()[0]
+        finally:db.close()
+
+def pixels(raw):
+    im=Image.open(io.BytesIO(raw));need(im.format=='PNG' and im.size==(900,600),'PNG format');im=im.convert('RGB');need(im.getpixel((230,130))==(24,79,113) and im.getpixel((340,180))==(251,250,244),'wrong original page coordinates')
+
+def verify(d,m,api):
+    ids=load(d/'ids.json');need(all(ids[k]==v for k,v in fields(m,api).items()),'wrong lane');key,n=row(d,ids);raw=(d/'stopped.png').read_bytes();need(len(raw)==n and hashlib.sha256(raw).hexdigest()==key and raw==(d/'cold.png').read_bytes(),'private bytes');pixels(raw)
+    stop=(d/'stop.raw').read_text().splitlines();need(len(stop)==3 and re.fullmatch(r'BEFORE [1-9][0-9]*',stop[0]) and stop[1:]==['STOP 0','ABSENT 1'],'process absent');new=(d/'cold.pid').read_text().strip();need(re.fullmatch('[1-9][0-9]*',new) and new!=stop[0].split()[1],'fresh PID')
+    for stage in ('saved','reopened'):
+        for suffix,desc,text,cls in [('note','note-selected-id',ids['note'],None),('privacy','note-image-privacy-'+ids['image'],'私有图片',None),('preview','note-image-'+ids['image'],None,'android.widget.ImageView')]:
+            root=ET.parse(d/(stage+'-'+suffix+'.xml'));need(sum(node.get('package')==APP and node.get('content-desc')==desc and (text is None or node.get('text')==text) and (not cls or node.get('class')==cls) for node in root.iter('node'))==1,stage+' '+suffix)
+    return key
+
+def capture(d,api,m):
+    d.mkdir();ids=fields(m,api);w=Wire(d,m['nonce'],api)
+    def control(desc,tag=None,**kw):return w.app(tag=tag,scroll=True,**{'content-desc':desc},**kw)
+    def observe(stage):
+        control('note-selected-id',stage+'-note',text=ids['note']); node=w.app(tag=stage+'-privacy',scroll=True,text='私有图片'); block=node.get('content-desc','').removeprefix('note-image-privacy-');need(old.UUID.fullmatch(block),'private block id');need(ids.setdefault('image',block)==block,'different image');control('note-image-'+block,stage+'-preview',**{'class':'android.widget.ImageView'})
+    try:
+        w.stage='fixture';old._activity_list(w);w.press('新建分类');w.field('分类名称','InkCat'+m['nonce'][:8]);w.press('保存');old._create_case_activity(w,ids['activity']);old._open_activity(w,ids['activity']);ids['note'],ids['text_id']=old._add_text(w,ids['title'],ids['body'],1)
+        w.stage='ordinary-note-ink';w.tap(control('note-ink-open','entry'));w.tap(control('切换画布倍率'));w.tap(control('视口右移'));w.tap(control('视口下移'));x,y,r,b=bounds(control('手记画布','board'));k=min((r-x)/900,(b-y)/600);need(k>0,'canvas bounds');point=lambda u,v:(str(round((x+r)/2+(u-450)*k)),str(round((y+b)/2+(v-300)*k)));w.sh('input','swipe',*point(300,180),*point(380,180),'300');w.press('加入笔记（私有）');observe('saved');put(d/'ids.json',ids)
+        w.stage='force-stop';script=f'''p=$(pidof {APP}) || exit 11; echo BEFORE $p; am force-stop {APP} || exit 12; echo STOP 0; q=$(pidof {APP}); r=$?; [ "$r" = 1 ] && [ -z "$q" ] || exit 13; echo ABSENT 1''';(d/'stop.raw').write_bytes(w.cmd('shell','-n','-T',script));dbdir=d/'database';dbdir.mkdir();names=w.sh('run-as',APP,'ls','databases').splitlines();need(DB in names,'primary DB missing');
+        for n in DB_FILES:
+            if n in names:(dbdir/n).write_bytes(w.private(APP,'databases/'+n))
+        key,n=row(d,ids);file='files/media/'+key;(d/'stopped.png').write_bytes(w.private(APP,file));pixels((d/'stopped.png').read_bytes())
+        w.stage='cold-reopen';old._open_activity(w,ids['activity']);old._choose_note(w,1,ids['title'],ids['note']);observe('reopened');(d/'cold.pid').write_text(w.sh('pidof',APP));(d/'cold.png').write_bytes(w.private(APP,file));verify(d,m,api)
+    except Exception as exc:
+        keep_failure(w,exc,traceback.format_exc());raise

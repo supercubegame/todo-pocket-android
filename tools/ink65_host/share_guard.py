@@ -45,3 +45,6 @@ def ordered(d,api,m):
    with Image.open(io.BytesIO(z.read(f'assets/image-{j}.png'))) as im:
     if im.format!='PNG' or im.size!=(32,24) or list(im.convert('RGBA').getdata())!=[(7*x,9*y,api,255) if j==1 else (245,19,api,255) for y in range(24) for x in range(32)]:raise ValueError('ordered image mismatch')
  if [l for l in (d/'runner.raw').read_text().splitlines() if l.startswith('INK65_ORDER')]!=[f'INK65_ORDER selected_order_dedup PASS api={api} nonce={n}']:raise ValueError('ordered receipt')
+
+ raw=(d/'runner.raw').read_text().splitlines();two=[l.split(' ')[0] for l in raw if l.startswith(('INK65_COUNT','INK65_ORDER'))]
+ if two!=['INK65_COUNT','INK65_ORDER'] or f'INK65_COUNT one_refused PASS api={api} nonce={n}' not in raw:raise ValueError('ordered count refusal receipt')

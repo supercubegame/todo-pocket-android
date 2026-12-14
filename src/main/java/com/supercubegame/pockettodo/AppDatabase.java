@@ -20,11 +20,17 @@ import java.util.*;
 public final class AppDatabase extends SQLiteOpenHelper {
     private interface Work<T> { T run(SQLiteDatabase db); }
     private Object restoreSession=new Object();
+    // Local display preference, not part of the money database or backup archive.
+    private android.content.SharedPreferences viewPrefs;
+    private void bindViewPrefs(Context c,String db){viewPrefs=c.getApplicationContext().getSharedPreferences("category-view-"+db,Context.MODE_PRIVATE);}
+    private void invalidateCategoryPreferences(){if(!viewPrefs.getAll().isEmpty()&&!viewPrefs.edit().clear().commit())throw new IllegalStateException("无法重置本机分类筛选，未替换数据");}
+    synchronized void saveView(long id,boolean pending){categoryName(id);if(!viewPrefs.edit().putBoolean("cat-"+id,pending).commit())throw new IllegalStateException("筛选未保存");}
+    synchronized String openView(long id){String key="cat-"+id;if(!viewPrefs.contains(key))return "尚未保存常用视图";return CategoryPredicate.read(getReadableDatabase(),id,viewPrefs.getBoolean(key,false));}
     private final Schema3Store schema3;
     private final Schema4Store schema4;
     public AppDatabase(Context context,String name) {this(context,name,2);}
     private AppDatabase(Context context,String name,int version) {
-        super(context.getApplicationContext(),validName(name),null,2);
+        super(context.getApplicationContext(),validName(name),null,2);bindViewPrefs(context,name);
         schema4=version==4?new Schema4Store(context,name):null;
         schema3=version==3?new Schema3Store(context,name):version==4?schema4.businessAdapter(context,name):null;
         setWriteAheadLoggingEnabled(true);
@@ -173,7 +179,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
      * Ordinary openSchema3/openSchema4 factories remain unchanged.
      */
     private AppDatabase(Context context,String name,Schema4Store existing){
-        super(context.getApplicationContext(),validName(name),null,2);
+        super(context.getApplicationContext(),validName(name),null,2);bindViewPrefs(context,name);
         schema4=existing;schema3=existing.businessAdapter(context,name);
     }
     static AppDatabase resumeActivated(Context context,String name){
@@ -187,7 +193,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
     private SQLiteDatabase startupConnection;
     private boolean startupOwned,startupClosed;
     private AppDatabase(Context context,String name,SQLiteDatabase connection){
-        super(context.getApplicationContext(),validName(name),null,2);
+        super(context.getApplicationContext(),validName(name),null,2);bindViewPrefs(context,name);
         startupOwned=true;startupConnection=connection;schema4=null;
         schema3=new Schema3Store(context,name,new Schema3Store.BusinessConnection(){
             public SQLiteDatabase database(){return startupDatabase();}
@@ -1846,7 +1852,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
             // a failed restore after the replacement has already committed.
             snapshot.close();
             for(Map.Entry<String,Long> item:registry.entrySet()){media.verify(item.getKey());if(Files.size(media.path(item.getKey()))!=item.getValue())throw new IOException("恢复媒体回读大小不一致");}
-            tx(db->{tableSet(db);deleteRows(db);copyRows(staged,db);require(Arrays.equals(encodeState(db),expected),"恢复事务回读不一致");return null;});forgetRestoreUndo();
+            tx(db->{tableSet(db);invalidateCategoryPreferences();deleteRows(db);copyRows(staged,db);require(Arrays.equals(encodeState(db),expected),"恢复事务回读不一致");return null;});forgetRestoreUndo();
         }
     }
 
@@ -1921,7 +1927,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
         if(t==null||t.owner!=this)throw new IllegalArgumentException("撤销不属于本会话");if(t!=activeRestoreUndo||t.terminal||t.session!=restoreSession){t.close();throw new IllegalStateException("撤销已失效");}
         try{SQLiteDatabase db=getWritableDatabase();require(t.before!=null&&t.after!=null&&db==t.connection&&db.isOpen()&&!db.inTransaction(),"不是同一数据库会话");db.beginTransaction();try{
                 require(restoreScalar(db,"SELECT total_changes()")==t.changes&&restoreScalar(db,"PRAGMA data_version")==t.generation&&Arrays.equals(t.after,noteDeletionState(db)),"恢复后数据已变，未撤销");
-                verifyUndoFiles(t.media,registeredMedia(db));verifyUndoFiles(t.media,t.priorFiles);putUndoRows(db,t.before);
+                verifyUndoFiles(t.media,registeredMedia(db));verifyUndoFiles(t.media,t.priorFiles);invalidateCategoryPreferences();putUndoRows(db,t.before);
                 try(Cursor c=db.rawQuery("PRAGMA foreign_key_check",null)){require(!c.moveToFirst(),"撤销关联检查失败");}
                 require(Arrays.equals(t.before,noteDeletionState(db))&&registeredMedia(db).equals(t.priorFiles),"撤销读回不一致");db.setTransactionSuccessful();
             }finally{db.endTransaction();}}finally{t.close();}}
@@ -1978,7 +1984,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
             if(media==null)throw new IllegalArgumentException("缺少恢复媒体仓库");
             if(getWritableDatabase().inTransaction())throw new IllegalStateException("请先结束当前事务，再重新预览恢复");
         }catch(RuntimeException refused){try{plan.close();}catch(IOException cleanup){refused.addSuppressed(cleanup);}throw refused;}}
-        java.util.function.BiConsumer<SQLiteDatabase,Boolean> capture=(db,first)->{if(first)plan.releaseScratch();if(undo!=null)undo.capture(db,first);};
+        java.util.function.BiConsumer<SQLiteDatabase,Boolean> capture=(db,first)->{if(first){plan.releaseScratch();invalidateCategoryPreferences();}if(undo!=null)undo.capture(db,first);};
         if(plan.shortcuts!=null){try{schema4.confirmRestoreCaptured(plan.shortcuts,media,capture);}finally{plan.shortcuts.close();}return;}
         if(plan.upgraded!=null){try{schema3.confirmRestoreCaptured(plan.upgraded,media,capture);}finally{plan.upgraded.close();}return;}
         try(BackupArchive.Snapshot snapshot=plan.snapshot;SQLiteDatabase staged=candidate(plan.expected)){

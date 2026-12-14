@@ -155,6 +155,11 @@ public final class ActivitiesScreen {
             Button up=host.button("上移",()->moveCategory(cat.id,position-1,session,list));up.setContentDescription("category-up-"+cat.id);up.setEnabled(index>0);
             Button down=host.button("下移",()->moveCategory(cat.id,position+1,session,list));down.setContentDescription("category-down-"+cat.id);down.setEnabled(index<categories.size()-1);
             for(Button b:new Button[]{add,rename,up,down})actions.addView(b,new LinearLayout.LayoutParams(0,host.dp(48),1));group.addView(actions);
+            Button saved=host.button("常用视图",()->{if(!categoryCurrent(session,group))return;
+                new AlertDialog.Builder(host.activity).setTitle(cat.name+" · 常用视图").setItems(new String[]{"保存：只看待返","保存：全部活动","打开已保存视图"},(dlg,which)->{
+                    if(!categoryCurrent(session,group))return;
+                    host.work(()->{if(which<2)host.db.saveView(cat.id,which==0);return host.db.openView(cat.id);},result->{if(categoryCurrent(session,group))new AlertDialog.Builder(host.activity).setTitle("常用视图").setMessage(result).setPositiveButton("关闭",null).show();},null);
+                }).setNegativeButton("取消",null).show();});saved.setContentDescription("category-view-"+cat.id);group.addView(saved,new LinearLayout.LayoutParams(-1,-2));
             if(host.db.shortcutsEnabled()){
                 Button shortcuts=host.button("快捷入口",()->openShortcuts(cat.id,session,group));
                 shortcuts.setContentDescription("shortcut-manage-"+cat.id);categorySpeech(shortcuts,"管理快捷入口，分类 "+cat.name+"，编号 "+cat.id);

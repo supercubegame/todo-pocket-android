@@ -1,6 +1,6 @@
 from pathlib import Path
 import os,json,subprocess as sp,hashlib,re,uuid,sys,shutil
-import cold, lane_trace, share_guard
+import cold, lane_trace, share_guard, create_trace
 from verify_pull import verify,PLATES
 T=Path(os.environ['RUNNER_TEMP']);pair=T/'ink65-pair';pkg='com.supercubegame.pockettodo.v12.preview';test=pkg+'.test';runner='com.supercubegame.pockettodo.Task65RasterInstrumentation'
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -22,7 +22,7 @@ def legacy(d,api,m):
  req((d/'sdk.txt').read_text().strip()==str(api) and (d/'qemu.txt').read_text().strip()=='1','device identity');req(all((d/(r+'.apk')).read_bytes()==(pair/(r+'.apk')).read_bytes() for r in ('app','test')),'installed readback');share_guard.check(d,api,m);return verify(d/'png',(d/'runner.raw').read_text(),api,m['run'],m['nonce'])
 def worker(api):
  m=load();d=T/'worker-output';d.mkdir(exist_ok=True);adb=['adb','-s','emulator-5554']
- with lane_trace.session(d,api,m,adb) as mark:run_cases(d,api,m,adb,mark)
+ with create_trace.observe(api,m), lane_trace.session(d,api,m,adb) as mark:run_cases(d,api,m,adb,mark)
 def run_cases(d,api,m,adb,mark):
  for term,key in [('sdk','ro.build.version.sdk'),('qemu','ro.kernel.qemu')]: (d/(term+'.txt')).write_bytes(output(*adb,'shell','getprop',key))
  req((d/'sdk.txt').read_text().strip()==str(api) and (d/'qemu.txt').read_text().strip()=='1','wrong emulator');

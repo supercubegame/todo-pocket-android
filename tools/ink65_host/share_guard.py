@@ -24,6 +24,7 @@ def check(d,api,m):
  if sessions!=[f"INK65_SESSIONS distinct abort_a_preserves_b both_closed PASS api={api} nonce={m['nonce']}"]:raise ValueError('wrong session isolation receipt')
  mixed(d,api,m)
  ordered(d,api,m)
+ png_text(d,api,m)
 
 def mixed(d,api,m):
  import io
@@ -48,3 +49,31 @@ def ordered(d,api,m):
 
  raw=(d/'runner.raw').read_text().splitlines();two=[l.split(' ')[0] for l in raw if l.startswith(('INK65_COUNT','INK65_ORDER'))]
  if two!=['INK65_COUNT','INK65_ORDER'] or f'INK65_COUNT one_refused PASS api={api} nonce={n}' not in raw:raise ValueError('ordered count refusal receipt')
+
+
+def png_text(d,api,m):
+ import io,struct,zlib
+ marker=('FixtureOnly'+str(api)+m['nonce']).encode('ascii');source=(d/'tagged-source.png').read_bytes()
+ def chunks(b):
+  if b[:8]!=b'\x89PNG\r\n\x1a\n':raise ValueError('PNG signature')
+  off=8; chunks=[]
+  while off+12<=len(b):
+   sz=struct.unpack('>I',b[off:off+4])[0];kind=b[off+4:off+8];end=off+8+sz;v=b[off+8:end]
+   if end+4>len(b) or zlib.crc32(kind+v)!=int.from_bytes(b[end:end+4],'big'):raise ValueError('PNG chunk CRC/length')
+   chunks.append((kind,v));off=end+4
+   if kind==b'IEND':break
+  if not chunks or chunks[-1]!=(b'IEND',b'') or off!=len(b):raise ValueError('PNG end')
+  return chunks
+ if (b'tEXt',b'Comment\0'+marker) not in chunks(source):raise ValueError('missing tagged source')
+ expected=[(7*x,9*y,api,255) for y in range(24) for x in range(32)]
+ def pixels(b):
+  with Image.open(io.BytesIO(b)) as im:
+   if im.size!=(32,24) or list(im.convert('RGBA').getdata())!=expected:raise ValueError('source/selected image pixels')
+ pixels(source)
+ for n in ('mixed-reviewed','mixed-delivered','ordered-reviewed','ordered-delivered'):
+  with zipfile.ZipFile(d/(n+'.zip')) as z:
+   for name in z.namelist():
+    raw=z.read(name)
+    if marker in raw:raise ValueError('fixture comment leaked')
+    if name.endswith('.png') and any(k in (b'tEXt',b'iTXt',b'zTXt') for k,_ in chunks(raw)):raise ValueError('exported PNG text chunk')
+    if name=='assets/image-1.png':pixels(raw)

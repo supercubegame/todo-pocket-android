@@ -66,7 +66,10 @@ def worker(d,api):
   ledger();w.press('记一笔');w.tap(bydesc('ledger-kind-'+kind));moneyfield('金额（元）',value);w.press('保存账目',True);w.app(**{'content-desc':'metric-PLANNED'});categories()
  def receive(value):
   ledger();from r5_photo_contract import visible
-  n=w.wait({APP},{},scroll=True,select=lambda root:[n for n in root.iter('node') if n.get('package')==APP and n.get('content-desc','').startswith('receipt-for-plan1/') and visible(n)]);w.tap(n);moneyfield('本次到账（元）',value);w.press('确认到账',True);w.app(**{'content-desc':'metric-PLANNED'});categories()
+  n=w.wait({APP},{},scroll=True,select=lambda root:[n for n in root.iter('node') if n.get('package')==APP and n.get('content-desc','').startswith('receipt-for-plan1/') and visible(n)]);w.tap(n);moneyfield('本次到账（元）',value);button=w.app(text='确认到账',scroll=True)
+  if value=='2.60':
+   w.save('before-final-confirm',w.last);(d/'before-pid.txt').write_text(w.sh('pidof',APP));w.sh('log','-t','Settle26','BEFORE_FINAL_CONFIRM');w.stage='final-confirm-once'
+  w.tap(button);w.app(**{'content-desc':'metric-PLANNED'});categories()
  def addcat():w.press('新建分类');w.field('分类名称',old);w.press('保存')
  def additem(cid):w.tap(bydesc('category-add-'+str(cid)));w.field('活动名称',title);w.press('保存');w.app(**{'content-desc':STATUS,'text':'已保存到本机'})
  try:
@@ -81,11 +84,14 @@ def worker(d,api):
     matches=db.execute('select id from activities where category_id=? and title=?',(b,title)).fetchall();need(len(matches)==1,'missing target row');y=matches[0][0];identity(db,(a,b,x,y),old,new,title)
   put(d/'ids.json',[a,b,x,y]);w.stage='export-partial';phase('linked-export',['partial.zip']);w.sh('am','force-stop',APP);w.stage='cold';_activity_list(w);(d/'cold.pid').write_text(w.sh('pidof',APP));
   for k,desc,text in [('cold-a',f'category-name-{a}',new),('cold-b',f'category-name-{b}',old),('cold-x',f'activity-{x}',title),('cold-y',f'activity-{y}',title)]:bydesc(desc,tag=k,text=text)
-  view(a,2,new,'reopened-view','2.60');view(b,2,None,'neighbor-view');w.stage='settle';receive('2.60');view(a,2,new,'settled');w.sh('am','force-stop',APP);final=d/'db-final';final.mkdir();names=w.sh('run-as',APP,'ls','databases').splitlines();need(DB in names,'missing final db');
-  for f in DB_FILES:
-   if f in names:(final/f).write_bytes(w.private(APP,'databases/'+f))
-  w.stage='restore-and-undo';phase('linked-restore',[n+'.json' for n in ('cancel','restored','undone','duplicate-rejected')]);verify(d,api)
- except Exception as e:keep_failure(w,e,traceback.format_exc());raise
+  view(a,2,new,'reopened-view','2.60');view(b,2,None,'neighbor-view');w.stage='settle';receive('2.60');view(a,2,new,'settled');from settle26_snapshot import observe
+  errors=observe(w,d,APP,x);need(not errors,'incomplete diagnostic capture');need((d/'settle-outcome.txt').read_text()=='one_exact_linked_receipt','ledger differs after confirm');print('One final confirmation completed; prior crash NOT reproduced; no restore attempt')
+ except Exception as e:
+  keep_failure(w,e,traceback.format_exc())
+  if w.stage=='final-confirm-once' and not (d/'settle-after').exists():
+   from settle26_snapshot import observe
+   observe(w,d,APP,x)
+  raise
 if __name__=='__main__':
  root=Path(os.environ['RUNNER_TEMP']);
  if sys.argv[1]=='worker':worker(root/'worker-output',int(os.environ['API']))

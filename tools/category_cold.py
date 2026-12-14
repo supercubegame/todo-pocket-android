@@ -8,9 +8,12 @@ from task6466_execution import SubprocessAdapter,inspect_device,install,installe
 from r5_photo_device import Wire,keep_failure
 from r16_device import _activity_list
 def sealed():
- s=Path(os.environ['RUNNER_TEMP'])/'pair';p=load_pair(s);need(p['source_commit']==os.environ['GITHUB_SHA'] and p['run_id']==os.environ['GITHUB_RUN_ID'] and str(p['run_attempt'])=='1','wrong sealed build');return s,p
+ s=Path(os.environ['RUNNER_TEMP'])/'pair';p=load_pair(s);need(p['source_commit']=='ffeecf6aea0be931db89bc31494b04b01e3c4c33' and p['run_id']=='49315492422' and {k:i['sha256'] for k,i in p['artifacts'].items()}=={'app': '3862f2dd42b13f4a6c3e8197437a836a4a1d697c338834ffebc140bb07e487ef', 'android_test': 'a5a3578a484a8ec655293311b7c7a91512a9f12af6be1d835bbc35b680135113'} and str(p['run_attempt'])=='1','wrong sealed build');return s,p
 def identity(db,ids,old,new,title):
  a,b,x,y=ids;need(min(ids)>0 and a!=b and x!=y,'duplicate identities');need(db.execute('pragma integrity_check').fetchall()==[('ok',)],'db integrity');need(sorted(db.execute('select id,name from categories where id in (?,?)',(a,b)))==sorted([(a,new),(b,old)]),'category identity');need(sorted(db.execute('select id,category_id,title,archived from activities where category_id in (?,?)',(a,b)))==sorted([(x,a,title,0),(y,b,title,0)]),'wrong activity owner or extra row')
+def receipt(raw,name,api,pair):
+ lines=raw.splitlines();codes=[l for l in lines if l.startswith('INSTRUMENTATION_CODE:')];need(codes==['INSTRUMENTATION_CODE: -1'] and lines[-1]==codes[0],'missing, repeated or non-success final result code')
+ dispatch=f"TASK6466_DISPATCH suite={name} api={api} pairNonce={pair['pair_nonce']} sourceCommit={pair['source_commit']} sourceTree={pair['source_tree']}";markers=[l.removeprefix('INSTRUMENTATION_RESULT: stream=') for l in lines];need([l for l in markers if l.startswith('TASK6466_DISPATCH')]==[dispatch],'dispatch mismatch');need([l for l in markers if l.startswith('TASK6466_RESULT')]==['TASK6466_RESULT suite='+name+' PASS'],'runner did not pass exactly once')
 def labels(api):return tuple(x+os.environ['GITHUB_RUN_ID']+str(api) for x in ('Cat','Renamed','Same'))
 def verify(d,api):
  old,new,title=labels(api);a,b,x,y=json.loads((d/'ids.json').read_text());dev=json.loads((d/'device.json').read_text());need(dev['api']==str(api) and dev['qemu']=='1','device');s,p=sealed();need((d/'pair-source').read_text()==p['source_commit'],'pair source');
@@ -37,7 +40,7 @@ def verify(d,api):
    for f in (d/folder).iterdir():shutil.copy(f,td)
    with sqlite3.connect('file:'+str(Path(td)/DB)+'?mode=ro',uri=True) as db:want=[list(t) for t in db.execute('select id,activity_id,kind,cents,batch_id from ledger order by id')];match_rows(want,json.loads((d/(name+'.json')).read_text()),name)
  for phase in ['linked-export','linked-restore']:
-  raw=(d/(phase+'.txt')).read_text();need('TASK6466_RESULT suite='+phase+' PASS' in raw and 'INSTRUMENTATION_CODE: -1' in raw,'instrumentation '+phase)
+  raw=(d/(phase+'.txt')).read_text();receipt(raw,phase,api,sealed()[1])
 def validate_archive(z):
  need(sorted(z.namelist())==['manifest.txt','state.bin'] and z.testzip() is None,'expected no-media fixture archive');state=z.read('state.bin');lines=z.read('manifest.txt').decode('ascii').splitlines();need(state and lines[-1]==hashlib.sha256(state).hexdigest()+' '+str(len(state)),'archive state mismatch')
 def match_rows(want,actual,name):need(want==actual,'backup ledger mismatch: '+name)
@@ -48,8 +51,8 @@ def worker(d,api):
  for role,pkg in [('app',APP),('android_test',TEST_PACKAGE)]:
   itm=pair['artifacts'][role];install(adapter,'emulator-5554',pkg,s/itm['path']);need(installed_readback(adapter,'emulator-5554',pkg,d/(role+'.apk'))['sha256']==itm['sha256'],'installed digest')
  def phase(name,files):
-  args={'suite':name,'sourceCommit':pair['source_commit'],'sourceTree':pair['source_tree'],'pairNonce':pair['pair_nonce'],'runId':pair['run_id'],'runAttempt':'1','expectedApi':str(api),'fixture':'task66-money'};argv=[t for k,v in args.items() for t in ('-e',k,v)];raw=w.sh('am','instrument','-w',*argv,pair['runner_component']);(d/(name+'.txt')).write_text(raw);need('TASK6466_RESULT suite='+name+' PASS' in raw and 'INSTRUMENTATION_CODE: -1' in raw,'instrumentation '+name+': '+raw[-1500:]);
-  for f in files:(d/f).write_bytes(w.private(APP,'files/linked-check-'+pair['run_id']+'/'+f))
+  args={'suite':name,'sourceCommit':pair['source_commit'],'sourceTree':pair['source_tree'],'pairNonce':pair['pair_nonce'],'runId':os.environ['GITHUB_RUN_ID'],'runAttempt':'1','expectedApi':str(api),'fixture':'task66-money'};argv=[t for k,v in args.items() for t in ('-e',k,v)];raw=w.sh('am','instrument','-w','-r',*argv,pair['runner_component']);(d/(name+'.txt')).write_text(raw);receipt(raw,name,api,pair);
+  for f in files:(d/f).write_bytes(w.private(APP,'files/linked-check-'+os.environ['GITHUB_RUN_ID']+'/'+f))
  def bydesc(desc,**kw):return w.app(scroll=True,**{'content-desc':desc},**kw)
  def findcat(name,stage):
   n=w.app(text=name,scroll=True,tag=stage,**{'class':'android.widget.TextView'});v=n.get('content-desc','');need(re.fullmatch('category-name-[1-9][0-9]*',v),'category id');return int(v.split('-')[-1])

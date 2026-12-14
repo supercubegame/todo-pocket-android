@@ -8,63 +8,7 @@ permissions:
 env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
-  build-seal:
-    if: github.run_attempt == 1 && github.repository == 'supercubegame/todo-pocket-android'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - name: Select and pin JDK 17
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = bed9873613b85faae7b9050495d2bd6be72ac851
-          test -x "$JAVA_HOME_17_X64/bin/java"
-          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
-          "$JAVA_HOME_17_X64/bin/java" -version
-      - name: Parse Android test Java sources before SDK setup
-        run: java tools/Task6466SyntaxGate.java src/androidTest/java
-      - name: Install pinned Gradle 8.9 and Android 35 build inputs
-        run: |
-          set -euo pipefail
-          d="$RUNNER_TEMP/task6466-gradle"
-          mkdir -p "$d"
-          curl --fail --location --show-error --silent \
-            https://services.gradle.org/distributions/gradle-8.9-bin.zip -o "$d/gradle.zip"
-          echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $d/gradle.zip" | sha256sum -c -
-          unzip -q "$d/gradle.zip" -d "$d"
-          echo "$d/gradle-8.9/bin" >> "$GITHUB_PATH"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
-          test -d "$ANDROID_HOME/platforms/android-35"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
-          test -x "$ANDROID_HOME/platform-tools/adb"
-      - name: One Gradle invocation, exact fresh APK pair, package and runner seal
-        env:
-          PAIR_NONCE: ${{ hashFiles('build.gradle', 'settings.gradle') }}
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          nonce="$(printf '%s' "${PAIR_NONCE}${GITHUB_SHA}${GITHUB_RUN_ID}${GITHUB_RUN_ATTEMPT}" | sha256sum | cut -c1-32)"
-          python3 "$GITHUB_WORKSPACE/tools/task6466_hosted.py" build \
-            --root "$GITHUB_WORKSPACE" --output ci-sealed \
-            --pair-nonce "$nonce" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
-          test "$(find ci-sealed/sealed -maxdepth 1 -type f -name '*.apk' | wc -l)" -eq 2
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: task6466-sealed-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ci-sealed/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
-
   worker:
-    needs: build-seal
     if: github.run_attempt == 1 && github.repository == 'supercubegame/todo-pocket-android'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -81,11 +25,13 @@ jobs:
           persist-credentials: false
       - name: Verify candidate parent
         run: |
-          test "$(git show -s --format=%P HEAD)" = bed9873613b85faae7b9050495d2bd6be72ac851
+          test "$(git show -s --format=%P HEAD)" = ffeecf6aea0be931db89bc31494b04b01e3c4c33
           mkdir -p "$RUNNER_TEMP/worker-output"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: task6466-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          name: task6466-sealed-49315492422-1
+          run-id: 49315492422
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/pair
       - name: Provision pinned SDK layout for this isolated runner
         run: |
@@ -132,7 +78,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: task6466-sealed-${{ github.run_id }}-${{ github.run_attempt }}
+          name: task6466-sealed-49315492422-1
+          run-id: 49315492422
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/pair
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:

@@ -20,6 +20,6 @@ final class Task65ShareHandoffChecks {
    try(InputStream in=cr.openInputStream(uri)){need(in!=null,"read returned null");Files.copy(in,dir.resolve("provider.zip"));}need(Arrays.equals(approved,Files.readAllBytes(dir.resolve("provider.zip"))),"provider bytes differ");
    boolean denied=false;try(ParcelFileDescriptor ignored=cr.openFileDescriptor(uri,"rw")){}catch(FileNotFoundException expected){denied=true;}need(denied,"provider accepted write mode");
   }
-  need(!Files.exists(temp)&&cr.getType(uri)==null,"aborted attachment remains");boolean gone=false;try(InputStream ignored=cr.openInputStream(uri)){}catch(FileNotFoundException expected){gone=true;}need(gone,"URI still readable after abort");log.append("INK65_HANDOFF readonly_zip aborted_uri PASS api="+api+" nonce="+token+" bytes="+approved.length+"\n");isolation(ctx,dir,api,token,log);
+  need(!Files.exists(temp)&&cr.getType(uri)==null,"aborted attachment remains");boolean gone=false;try(InputStream ignored=cr.openInputStream(uri)){}catch(FileNotFoundException expected){gone=true;}need(gone,"URI still readable after abort");log.append("INK65_HANDOFF readonly_zip aborted_uri PASS api="+api+" nonce="+token+" bytes="+approved.length+"\n");isolation(ctx,dir,api,token,log);Task65MixedShareChecks.run(ctx,dir,api,token,log);
  }
 }

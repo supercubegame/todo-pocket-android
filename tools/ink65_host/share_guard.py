@@ -22,3 +22,14 @@ def check(d,api,m):
   if z.namelist()!=['notes.md'] or z.read('notes.md')!=('# Pocket Todo\n\nOtherPublic'+str(api)+m['nonce']+'\n\n').encode():raise ValueError('session B selected text')
  sessions=[x for x in (d/'runner.raw').read_text().splitlines() if x.startswith('INK65_SESSIONS')]
  if sessions!=[f"INK65_SESSIONS distinct abort_a_preserves_b both_closed PASS api={api} nonce={m['nonce']}"]:raise ValueError('wrong session isolation receipt')
+ mixed(d,api,m)
+
+def mixed(d,api,m):
+ import io
+ n=m['nonce']; expected=f'# Pocket Todo\n\nChosen{api}{n}\n\n![Image](assets/image-1.png)\n\nPublicImage{api}{n}\n\n'.encode();a=(d/'mixed-reviewed.zip').read_bytes();b=(d/'mixed-delivered.zip').read_bytes()
+ if a!=b:raise ValueError('mixed handoff differs from preview')
+ with zipfile.ZipFile(io.BytesIO(b)) as z:
+  if z.namelist()!=['notes.md','assets/image-1.png'] or z.read('notes.md')!=expected:raise ValueError('mixed selection contents')
+  with Image.open(io.BytesIO(z.read('assets/image-1.png'))) as im:
+   if im.format!='PNG' or im.size!=(32,24) or list(im.convert('RGBA').getdata())!=[(x*7,y*9,api,255) for y in range(24) for x in range(32)]:raise ValueError('wrong selected image')
+ if [l for l in (d/'runner.raw').read_text().splitlines() if l.startswith('INK65_MIXED')]!=[f'INK65_MIXED selected_public_image_only PASS api={api} nonce={n}']:raise ValueError('mixed receipt')

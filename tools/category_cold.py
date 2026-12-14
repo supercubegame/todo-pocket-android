@@ -29,12 +29,27 @@ def verify(d,api):
    for f in (d/folder).iterdir():need(f.name in DB_FILES,'db name');shutil.copy(f,td)
    with sqlite3.connect('file:'+str(Path(td)/DB)+'?mode=ro',uri=True) as db:
     identity(db,(a,b,x,y),old,new,title);validate_money(db,x,y,expected)
+ if not (d/'partial.zip').is_file():raise AssertionError('missing original backup')
+ import zipfile
+ with zipfile.ZipFile(d/'partial.zip') as z:validate_archive(z)
+ for name,folder in [('cancel','db-final'),('restored','db'),('undone','db-final'),('duplicate-rejected','db-final')]:
+  with tempfile.TemporaryDirectory() as td:
+   for f in (d/folder).iterdir():shutil.copy(f,td)
+   with sqlite3.connect('file:'+str(Path(td)/DB)+'?mode=ro',uri=True) as db:want=[list(t) for t in db.execute('select id,activity_id,kind,cents,batch_id from ledger order by id')];match_rows(want,json.loads((d/(name+'.json')).read_text()),name)
+ for phase in ['linked-export','linked-restore']:
+  raw=(d/(phase+'.txt')).read_text();need('TASK6466_RESULT suite='+phase+' PASS' in raw and 'INSTRUMENTATION_CODE: -1' in raw,'instrumentation '+phase)
+def validate_archive(z):
+ need(sorted(z.namelist())==['manifest.txt','state.bin'] and z.testzip() is None,'expected no-media fixture archive');state=z.read('state.bin');lines=z.read('manifest.txt').decode('ascii').splitlines();need(state and lines[-1]==hashlib.sha256(state).hexdigest()+' '+str(len(state)),'archive state mismatch')
+def match_rows(want,actual,name):need(want==actual,'backup ledger mismatch: '+name)
 def validate_money(db,x,y,expected):
  rows=list(db.execute('select id,activity_id,kind,cents,batch_id from ledger where activity_id in (?,?) order by rowid',(x,y)));need(all(r[1]==x for r in rows),'other owner ledger changed');plans=[r for r in rows if r[2]=='PLANNED'];need(len(plans)==1 and plans[0][3]==300 and re.fullmatch(r'plan1/[a-f0-9-]{36}',plans[0][0]),'wrong plan');plan=plans[0][0];income=[r for r in rows if r[2]=='INCOME'];linked=[r for r in income if r[4]=='linked1/'+plan+'/'+r[0]];need([r[3] for r in linked]==expected and len(rows)==2+len(expected) and [r[3] for r in income if r not in linked]==[75],'wrong linked/unlinked money');return 300-sum(expected)
 def worker(d,api):
  d.mkdir(parents=True,exist_ok=True);w=Wire(d,os.environ['GITHUB_RUN_ID'],api);old,new,title=labels(api);s,pair=sealed();(d/'pair-source').write_text(pair['source_commit']);adapter=SubprocessAdapter();put(d/'device.json',inspect_device(adapter,'emulator-5554',api));
  for role,pkg in [('app',APP),('android_test',TEST_PACKAGE)]:
   itm=pair['artifacts'][role];install(adapter,'emulator-5554',pkg,s/itm['path']);need(installed_readback(adapter,'emulator-5554',pkg,d/(role+'.apk'))['sha256']==itm['sha256'],'installed digest')
+ def phase(name,files):
+  args={'suite':name,'sourceCommit':pair['source_commit'],'sourceTree':pair['source_tree'],'pairNonce':pair['pair_nonce'],'runId':pair['run_id'],'runAttempt':'1','expectedApi':str(api),'fixture':'task66-money'};argv=[t for k,v in args.items() for t in ('-e',k,v)];raw=w.sh('am','instrument','-w',*argv,pair['runner_component']);(d/(name+'.txt')).write_text(raw);need('TASK6466_RESULT suite='+name+' PASS' in raw and 'INSTRUMENTATION_CODE: -1' in raw,'instrumentation '+name+': '+raw[-1500:]);
+  for f in files:(d/f).write_bytes(w.private(APP,'files/linked-check-'+pair['run_id']+'/'+f))
  def bydesc(desc,**kw):return w.app(scroll=True,**{'content-desc':desc},**kw)
  def findcat(name,stage):
   n=w.app(text=name,scroll=True,tag=stage,**{'class':'android.widget.TextView'});v=n.get('content-desc','');need(re.fullmatch('category-name-[1-9][0-9]*',v),'category id');return int(v.split('-')[-1])
@@ -61,12 +76,12 @@ def worker(d,api):
    for f in dbdir.iterdir():shutil.copy(f,td)
    with sqlite3.connect('file:'+str(Path(td)/DB)+'?mode=ro',uri=True) as db:
     matches=db.execute('select id from activities where category_id=? and title=?',(b,title)).fetchall();need(len(matches)==1,'missing target row');y=matches[0][0];identity(db,(a,b,x,y),old,new,title)
-  put(d/'ids.json',[a,b,x,y]);w.stage='cold';_activity_list(w);(d/'cold.pid').write_text(w.sh('pidof',APP));
+  put(d/'ids.json',[a,b,x,y]);w.stage='export-partial';phase('linked-export',['partial.zip']);w.sh('am','force-stop',APP);w.stage='cold';_activity_list(w);(d/'cold.pid').write_text(w.sh('pidof',APP));
   for k,desc,text in [('cold-a',f'category-name-{a}',new),('cold-b',f'category-name-{b}',old),('cold-x',f'activity-{x}',title),('cold-y',f'activity-{y}',title)]:bydesc(desc,tag=k,text=text)
   view(a,2,new,'reopened-view','2.60');view(b,2,None,'neighbor-view');w.stage='settle';receive('2.60');view(a,2,new,'settled');w.sh('am','force-stop',APP);final=d/'db-final';final.mkdir();names=w.sh('run-as',APP,'ls','databases').splitlines();need(DB in names,'missing final db');
   for f in DB_FILES:
    if f in names:(final/f).write_bytes(w.private(APP,'databases/'+f))
-  verify(d,api)
+  w.stage='restore-and-undo';phase('linked-restore',[n+'.json' for n in ('cancel','restored','undone','duplicate-rejected')]);verify(d,api)
  except Exception as e:keep_failure(w,e,traceback.format_exc());raise
 if __name__=='__main__':
  root=Path(os.environ['RUNNER_TEMP']);

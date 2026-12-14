@@ -34,7 +34,7 @@ public final class Task6466UnifiedInstrumentation extends Instrumentation {
                     .append(" sourceCommit=").append(args.getString("sourceCommit", ""))
                     .append(" sourceTree=").append(args.getString("sourceTree", ""))
                     .append("\n");
-            if ("task64".equals(suite)) {
+            if ("linked-export".equals(suite)||"linked-restore".equals(suite)) { LinkedBackupPhase.run(getTargetContext(),args); } else if ("task64".equals(suite)) {
                 Task64OptInPhase.run(this, args, log);
             } else if ("task66".equals(suite)) {
                 Task66SavedViewRepositoryInstrumentation phase =
@@ -84,7 +84,7 @@ public final class Task6466UnifiedInstrumentation extends Instrumentation {
         need(values.getString("runAttempt", "").matches("[1-9][0-9]{0,3}"),
                 "missing or malformed attempt identity");
         String suite = values.getString("suite", "");
-        need("task64".equals(suite) || "task66".equals(suite),
+        need("linked-export".equals(suite)||"linked-restore".equals(suite)||"task64".equals(suite) || "task66".equals(suite),
                 "suite must be task64 or task66");
         if ("task64".equals(suite)) {
             need(values.getString("nonce", "").matches("[0-9a-f]{32}-" + api),

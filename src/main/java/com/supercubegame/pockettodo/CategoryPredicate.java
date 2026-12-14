@@ -10,7 +10,7 @@ final class CategoryPredicate {
   String head="分类："+name+"\n条件："+(pending?"只看待返":"全部活动")+"\n";
   if(!pending){try(Cursor c=db.rawQuery("SELECT count(*) FROM activities WHERE category_id=? AND archived=0",category)){c.moveToFirst();return head+"活动："+c.getLong(0);}}
   try(Cursor v=db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='view' AND name='rebate_balances'",null)){if(!v.moveToFirst()){
-    try(Cursor c=db.rawQuery(PLANS,category)){c.moveToFirst();return head+(c.getLong(0)==0?"匹配活动：0，待返：0.00 元":"尚未接入逐笔到账，待返金额未核实");}
+    return head+TrackedRebate.category(db,id);
   }}
   long cents=0,count=0;try(Cursor c=db.rawQuery(Task66SavedViewRepository.MATCH_QUERY,new String[]{category[0],"1"})){while(c.moveToNext()){cents=Math.addExact(cents,c.getLong(4));count++;}}
   return head+"匹配活动："+count+"，待返："+java.math.BigDecimal.valueOf(cents,2).toPlainString()+" 元";

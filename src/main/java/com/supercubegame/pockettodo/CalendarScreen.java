@@ -79,7 +79,16 @@ public final class CalendarScreen {
             row.addView(host.text(e.date+"  "+LABELS[e.kind.ordinal()]+" ¥"+yuan(e.cents),16,TodayScreen.INK));
             if(!e.memo.isEmpty())row.addView(host.text(e.memo,14,TodayScreen.MUTED));host.addRow(rows,row);
         }
+        for(Ledger.Entry plan:state.entries)if(plan.kind==Ledger.Kind.PLANNED&&TrackedRebate.managed(plan.id)){
+            Button btn=host.button("关联到账 · "+plan.date+" · ¥"+yuan(plan.cents)+" · "+plan.id.substring(plan.id.length()-8),()->host.work(()->TrackedRebate.remaining(host.db.getReadableDatabase(),activityId,plan.id),left->{if(left==0){host.message("这笔预计已结清",false);return;}receiveDialog(plan,left);},null));btn.setContentDescription("receipt-for-"+plan.id);host.addRow(rows,btn);
+        }
         Button corrections=host.button("历史单笔更正：打开独立日程簿",()->{});corrections.setTag("calendar-book-corrections");corrections.setOnClickListener(v->{if(v.isEnabled()&&v.isAttachedToWindow()){android.content.Intent i=new android.content.Intent(host.activity,ScheduleBookActivity.class);host.activity.startActivity(i);}});host.addRow(rows,corrections);
+    }
+    private void receiveDialog(Ledger.Entry plan,long left){
+        String event=UUID.randomUUID().toString();LocalDate day=LocalDate.now(ZoneId.of("Asia/Shanghai"));LinearLayout box=host.column();
+        box.addView(host.text(title+" · "+plan.date+" · 预计 ¥"+yuan(plan.cents)+" · 余 ¥"+yuan(left)+"\n流水 "+plan.id+"\n到账日："+day,16,TodayScreen.INK));
+        EditText amount=host.field("本次到账（元）",false);amount.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);box.addView(amount);TextView warn=host.text("仅关联上面这一笔预计",14,TodayScreen.MUTED);box.addView(warn);
+        AlertDialog d=new AlertDialog.Builder(host.activity).setTitle("关联到账").setView(box).setNegativeButton("取消",null).setPositiveButton("确认到账",null).create();d.setOnShowListener(v->d.getButton(-1).setOnClickListener(b->{long n;try{n=Ledger.parseCents(amount.getText().toString());if(n<=0||n>left)throw new IllegalArgumentException();}catch(RuntimeException ex){warn.setText("请输入大于零且不超过剩余的金额");return;}b.setEnabled(false);d.setCancelable(false);d.getButton(-2).setEnabled(false);host.work(()->{host.db.receiveTracked(activityId,plan.id,left,n,event,day);return true;},ok->{hideKeyboard(amount);d.dismiss();load();},()->{d.dismiss();load();host.message("到账未确认，请重新核对余额",true);});}));d.show();
     }
     private void chooseDates(State state){
         Set<LocalDate> draft=new TreeSet<>(selected);
@@ -231,7 +240,7 @@ public final class CalendarScreen {
             try{String value=date.getText().toString();day=Ledger.validDate(LocalDate.parse(value));if(!value.equals(day.toString()))throw new IllegalArgumentException();}
             catch(RuntimeException e){validation.setText("日期无效：请填写真实的 YYYY-MM-DD");validation.setTextColor(TodayScreen.ERROR);hideKeyboard(date);return;}
             RadioButton chosen=kinds.findViewById(kinds.getCheckedRadioButtonId());
-            Ledger.Entry entry=new Ledger.Entry(id,activityId,day,(Ledger.Kind)chosen.getTag(),cents,memo.getText().toString());
+            Ledger.Entry entry=new Ledger.Entry(chosen.getTag()==Ledger.Kind.PLANNED?TrackedRebate.PREFIX+id:id,activityId,day,(Ledger.Kind)chosen.getTag(),cents,memo.getText().toString());
             dialog.setCancelable(false);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
             date.setEnabled(false);amount.setEnabled(false);memo.setEnabled(false);for(int i=0;i<kinds.getChildCount();i++)kinds.getChildAt(i).setEnabled(false);
             host.work(()->host.db.recordBatch(key,Collections.singletonList(entry)),ignored->{hideKeyboard(amount);dialog.dismiss();load();},()->{

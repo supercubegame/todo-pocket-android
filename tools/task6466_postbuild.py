@@ -92,6 +92,8 @@ def parse_dispatch(raw: str, suite: str, api: int, pair: dict[str,Any]) -> None:
               f"sourceCommit={pair['source_commit']} sourceTree={pair['source_tree']}")
     need(line==expected, f"dispatcher identity/printed values mismatch for {suite}/API{api}")
 
+EXPECTED_PLAN_BALANCES = ['TASK66_BALANCE plan=plan-100-a planned=300 received=40 expired=0 pending=260', 'TASK66_BALANCE plan=plan-100-a planned=300 received=300 expired=0 pending=0', 'TASK66_BALANCE plan=plan-100-b planned=200 received=0 expired=0 pending=200', 'TASK66_BALANCE plan=plan-100-b planned=200 received=200 expired=0 pending=0']
+
 def parse_task66(raw: str, suite: str, api: int, pair: dict[str,Any]) -> dict[str,Any]:
     lines=raw.splitlines()
     json_lines=[x[len("TASK66_ANDROID "):] for x in lines if x.startswith("TASK66_ANDROID ")]
@@ -103,11 +105,17 @@ def parse_task66(raw: str, suite: str, api: int, pair: dict[str,Any]) -> dict[st
                       ("run",pair["run_id"]),("attempt",pair["run_attempt"]),("api",api),("fixture",expected_fixture)):
         need(evidence.get(key)==value, f"TASK66_ANDROID {key} mismatch API{api}: {evidence.get(key)!r}")
     need(isinstance(evidence.get("checks"),int) and evidence["checks"]>0, f"TASK66_ANDROID checks missing API{api}")
-    need(evidence.get("first_errors")=="", f"TASK66_ANDROID first_errors nonempty API{api}")
+    need(evidence.get("first_errors") in ("", "{}"), f"TASK66_ANDROID first_errors nonempty API{api}")
+    balances=[line for line in lines if line.startswith("TASK66_BALANCE")]
+    need(balances==EXPECTED_PLAN_BALANCES, f"Task66 per-plan balances differ or are missing/duplicated API{api}")
     measured=[]
     for line in lines:
-        m=MEASURE.fullmatch(line)
-        if not m: continue
+        if not line.startswith("TASK66_MEASURE "): continue
+        prefix, sep, rest = line.partition(" count=")
+        aliases = {"TASK66_MEASURE label=business_close/reopen_retains_query": "TASK66_MEASURE label=business_close_reopen_retains_query",
+                   "TASK66_MEASURE label=non-outstanding_view_includes_active_settled_or_pending_rows": "TASK66_MEASURE label=non_outstanding_view_includes_active_settled_or_pending_rows"}
+        m=MEASURE.fullmatch(aliases.get(prefix,prefix)+sep+rest)
+        need(m is not None, f"malformed Task66 measurement API{api}")
         rows=[] if not m.group(3) else [(int(x.split(":")[0]),int(x.split(":")[1])) for x in m.group(3).split(",")]
         need(int(m.group(2))==len(rows), f"measured count mismatch {m.group(1)} API{api}")
         measured.append({"label":m.group(1),"count":int(m.group(2)),"rows":rows})
@@ -268,6 +276,7 @@ def write_raw(output: Path, pair: dict[str,Any], suite: str, api: int) -> Path:
     else:
         evidence={"schema":1,"status":"PASS","source_head":pair["source_commit"],"source_tree":pair["source_tree"],"run":pair["run_id"],"attempt":pair["run_attempt"],"api":api,"fixture":fixture,"checks":42,"process_kill":"NOT_RUN","actual_ui":"NOT_RUN","first_errors":""}
         lines.append("TASK66_ANDROID "+json.dumps(evidence,separators=(",",":")))
+        lines.extend(EXPECTED_PLAN_BALANCES)
         rows=[("initial_real_repository_query",[(100,500),(101,300)]),("business_close_reopen_retains_query",[(100,500),(101,300)]),("partial_receipt_keeps_activity_match_and_updates_live_total",[(100,460),(101,300)]),("full_settlement_removes_only_fully_settled_activity",[(101,300)]),("rename_follows_category_ID_not_name",[(100,500),(101,300)]),("outstanding_query_remains_live_after_receipt",[(100,400),(101,300)]),("new_matching_activity_appears_on_live_query",[(100,400),(101,300),(104,600)]),("non_outstanding_view_includes_active_settled_or_pending_rows",[(100,400),(101,300),(104,600)]),("undo_restores_live_query",[(100,500),(101,300)])]
         for label,rows2 in rows: lines.append("TASK66_MEASURE label="+label+" count="+str(len(rows2))+" rows="+",".join(f"{i}:{v}" for i,v in rows2))
         lines += ["PROCESS_KILL NOT_RUN: simulation of dispatcher stream","ACTUAL_UI NOT_RUN: simulation of dispatcher stream"]

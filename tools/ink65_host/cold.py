@@ -71,6 +71,10 @@ def pixels(raw,p='PLAIN'):
 
 def verify(d,m,api,paper='PLAIN'):
     ids=load(d/'ids.json');need(all(ids[k]==v for k,v in fields(m,api,paper).items()),'wrong lane');key,n=row(d,ids);raw=(d/'stopped.png').read_bytes();need(len(raw)==n and hashlib.sha256(raw).hexdigest()==key and raw==(d/'cold.png').read_bytes(),'private bytes');pixels(raw,paper)
+    with Image.open(io.BytesIO(raw)) as keyboard_image:
+        rgb=keyboard_image.convert('RGB')
+        for x in (290,300,310):need(rgb.getpixel((x,190))==(24,79,113),'keyboard line missing')
+        for pos in ((285,205),(300,199),(315,198)):need(rgb.getpixel(pos)==bg(paper,*pos),'cancelled line or cursor persisted')
     stop=(d/'stop.raw').read_text().splitlines();need(len(stop)==3 and re.fullmatch(r'BEFORE [1-9][0-9]*',stop[0]) and stop[1:]==['STOP 0','ABSENT 1'],'process absent');new=(d/'cold.pid').read_text().strip();need(re.fullmatch('[1-9][0-9]*',new) and new!=stop[0].split()[1],'fresh PID')
     for i,label in enumerate(BRUSHES):
         tree=ET.parse(d/f'brush-{i}.xml');need(sum(n.get('package')==APP and n.get('content-desc')=='选择手记笔刷' and n.get('text')==label for n in tree.iter('node'))==1,'brush selection '+label)
@@ -122,6 +126,10 @@ def capture(d,api,m,paper):
                 try:w.sh('setprop','log.tag.Ink65Touch','SUPPRESS')
                 except Exception as exc:(d/'edge-disable-error.txt').write_text(str(exc))
         snap('erased');w.press('撤销');snap('undo');w.press('重做');snap('redo')
+        w.stage='keyboard-line';w.tap(control('选择手记笔刷'));w.tap(w.app(text='钢笔',**{'class':'android.widget.CheckedTextView'}));select('海蓝色');select('标准线宽（8）')
+        def keyboard():
+            w.tap(control('手记笔色和线宽'));w.press('键盘画线');control('键盘画线：方向键移动，回车选起点和终点，Esc 退出')
+        keyboard();w.sh('input','keyevent','66','20','20','111');keyboard();w.sh('input','keyevent','66','22','22','22','66','111');control('手记画布');w.stage='save-private'
         w.press('加入笔记（私有）');observe('saved');put(d/'ids.json',ids)
         w.stage='force-stop';script=f'''p=$(pidof {APP}) || exit 11; echo BEFORE $p; am force-stop {APP} || exit 12; echo STOP 0; q=$(pidof {APP}); r=$?; [ "$r" = 1 ] && [ -z "$q" ] || exit 13; echo ABSENT 1''';(d/'stop.raw').write_bytes(w.cmd('shell','-n','-T',script));dbdir=d/'database';dbdir.mkdir();names=w.sh('run-as',APP,'ls','databases').splitlines();need(DB in names,'primary DB missing');
         for n in DB_FILES:

@@ -23,6 +23,7 @@ def check(d,api,m):
  sessions=[x for x in (d/'runner.raw').read_text().splitlines() if x.startswith('INK65_SESSIONS')]
  if sessions!=[f"INK65_SESSIONS distinct abort_a_preserves_b both_closed PASS api={api} nonce={m['nonce']}"]:raise ValueError('wrong session isolation receipt')
  mixed(d,api,m)
+ ordered(d,api,m)
 
 def mixed(d,api,m):
  import io
@@ -33,3 +34,14 @@ def mixed(d,api,m):
   with Image.open(io.BytesIO(z.read('assets/image-1.png'))) as im:
    if im.format!='PNG' or im.size!=(32,24) or list(im.convert('RGBA').getdata())!=[(x*7,y*9,api,255) for y in range(24) for x in range(32)]:raise ValueError('wrong selected image')
  if [l for l in (d/'runner.raw').read_text().splitlines() if l.startswith('INK65_MIXED')]!=[f'INK65_MIXED selected_public_image_only PASS api={api} nonce={n}']:raise ValueError('mixed receipt')
+
+def ordered(d,api,m):
+ import io
+ n=m['nonce'];a=(d/'ordered-reviewed.zip').read_bytes();b=(d/'ordered-delivered.zip').read_bytes();link=lambda i:f'![Image](assets/image-{i}.png)';md=('\n\n'.join(['# Pocket Todo',link(1),f'First{api}{n}',f'Between{n}',link(2),f'Second{api}{n}',link(1),f'Again{api}{n}'])+'\n\n').encode()
+ if a!=b:raise ValueError('ordered delivery differs')
+ with zipfile.ZipFile(io.BytesIO(b)) as z:
+  if z.namelist()!=['notes.md','assets/image-1.png','assets/image-2.png'] or z.read('notes.md')!=md:raise ValueError('ordered entries, references or captions')
+  for j in (1,2):
+   with Image.open(io.BytesIO(z.read(f'assets/image-{j}.png'))) as im:
+    if im.format!='PNG' or im.size!=(32,24) or list(im.convert('RGBA').getdata())!=[(7*x,9*y,api,255) if j==1 else (245,19,api,255) for y in range(24) for x in range(32)]:raise ValueError('ordered image mismatch')
+ if [l for l in (d/'runner.raw').read_text().splitlines() if l.startswith('INK65_ORDER')]!=[f'INK65_ORDER selected_order_dedup PASS api={api} nonce={n}']:raise ValueError('ordered receipt')

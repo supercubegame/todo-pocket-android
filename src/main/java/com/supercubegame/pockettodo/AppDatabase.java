@@ -26,6 +26,16 @@ public final class AppDatabase extends SQLiteOpenHelper {
     private void invalidateCategoryPreferences(){if(!viewPrefs.getAll().isEmpty()&&!viewPrefs.edit().clear().commit())throw new IllegalStateException("无法重置本机分类筛选，未替换数据");}
     synchronized void saveView(long id,boolean pending){categoryName(id);if(!viewPrefs.edit().putBoolean("cat-"+id,pending).commit())throw new IllegalStateException("筛选未保存");}
     synchronized String openView(long id){String key="cat-"+id;if(!viewPrefs.contains(key))return "尚未保存常用视图";return CategoryPredicate.read(getReadableDatabase(),id,viewPrefs.getBoolean(key,false));}
+    private ResumeCard resumeFor(long id,boolean pinned){
+        if(id<=0)return null;try(Cursor c=getReadableDatabase().rawQuery("SELECT a.title,c.name FROM activities a JOIN categories c ON c.id=a.category_id WHERE a.id=? AND a.archived=0",new String[]{String.valueOf(id)})){
+            if(!c.moveToFirst())return null;return new ResumeCard(id,c.getString(0),c.getString(1),path(id),pinned?viewPrefs.getString("resume-path",null):null,pinned?viewPrefs.getInt("resume-index",0):0);
+        }
+    }
+    synchronized ResumeCard resumeCard(){return resumeFor(viewPrefs.getLong("resume-owner",0),true);}
+    synchronized void pinResume(long id){ResumeCard v=resumeFor(id,false);require(v!=null,"活动不可用");ResumeCard old=resumeCard();if(old!=null&&old.id==id&&!old.stale)return;
+        require(viewPrefs.edit().putLong("resume-owner",id).putString("resume-path",v.signature).putInt("resume-index",0).commit(),"续办位置未保存");}
+    synchronized void advanceResume(ResumeCard shown){ResumeCard now=resumeCard();require(shown.same(now)&&now.canAdvance(),"路径或进度已变化");require(viewPrefs.edit().putInt("resume-index",now.index+1).commit(),"续办进度未保存");}
+    synchronized void unpinResume(long id){require(viewPrefs.getLong("resume-owner",0)==id,"续办目标已变化");require(viewPrefs.edit().remove("resume-owner").remove("resume-path").remove("resume-index").commit(),"续办位置未清除");}
     private final Schema3Store schema3;
     private final Schema4Store schema4;
     public AppDatabase(Context context,String name) {this(context,name,2);}

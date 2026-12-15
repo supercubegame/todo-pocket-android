@@ -261,15 +261,17 @@ public final class TodayScreen {
         final String id,title;final boolean done;
         TodoRow(Cursor c){id=c.getString(0);title=c.getString(1);done=c.getInt(2)!=0;}
     }
+    private static final class TodayRows { final List<TodoRow> todos;final ResumeCard card;TodayRows(List<TodoRow> t,ResumeCard c){todos=t;card=c;} }
     private void loadTodos() {
         rememberDraft();
         work(()->{
             List<TodoRow> rows=new ArrayList<>();
             try(Cursor c=db.getReadableDatabase().rawQuery("SELECT id,title,done FROM todos ORDER BY position",null)){while(c.moveToNext())rows.add(new TodoRow(c));}
-            return rows;
+            return new TodayRows(rows,db.resumeCard());
         },this::renderTodos,null);
     }
-    private void renderTodos(List<TodoRow> todos) {
+    private void renderTodos(TodayRows state) {
+        List<TodoRow> todos=state.todos;
         LinearLayout body=content();int remaining=0;for(TodoRow row:todos)if(!row.done)remaining++;
         final Object renderedTodoView=todoView;
         List<String> ids=new ArrayList<>();for(TodoRow item:todos)ids.add(item.id);
@@ -280,6 +282,9 @@ public final class TodayScreen {
             rememberDraft();leaveTodoSession();clearRestoreUndo();page=1;activities.searchFromToday();
         });search.setContentDescription("从今天搜索活动");summaryRow.addView(search,new LinearLayout.LayoutParams(-2,-2));
         Button book=button("日程簿",()->{if(busy||!todoViewCurrent(renderedTodoView))return;rememberDraft();activity.startActivity(new Intent(activity,ScheduleBookActivity.class));});book.setTag("today-schedule-book");book.setContentDescription("打开独立日程簿");summaryRow.addView(book,new LinearLayout.LayoutParams(-2,-2));body.addView(summaryRow);
+        if(state.card!=null){final ResumeCard shown=state.card;Button resume=button("继续活动："+shown.title+" · #"+shown.id+"\n"+shown.category+" · "+shown.line,()->{
+            if(busy||!todoViewCurrent(renderedTodoView))return;rememberDraft();readForDisplay(db::resumeCard,current->{if(!todoViewCurrent(renderedTodoView))return;if(!shown.same(current)){loadTodos();return;}leaveTodoSession();clearRestoreUndo();page=1;activities.openResume(shown.id);});
+        });resume.setContentDescription("继续指定活动-"+shown.id);body.addView(resume,new LinearLayout.LayoutParams(-1,-2));}
         LinearLayout tabs=new LinearLayout(activity);String[] labels={"全部","待办","已完成"};
         for(int i=0;i<labels.length;i++){final int choice=i;Button b=button(labels[i],()->{filter=choice;loadTodos();});if(i==filter){b.setBackgroundTintList(ColorStateList.valueOf(ACCENT));b.setTextColor(WHITE);}tabs.addView(b,new LinearLayout.LayoutParams(0,dp(48),1));}
         body.addView(tabs);

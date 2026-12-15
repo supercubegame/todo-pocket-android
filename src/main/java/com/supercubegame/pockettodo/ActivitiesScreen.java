@@ -34,7 +34,7 @@ public final class ActivitiesScreen {
         final String id,title,text;
         NoteSummary(String id,String title,String text){this.id=id;this.title=title;this.text=text;}
     }
-    private static final class Detail {String title,status;boolean archived;List<String> path,tags;LocalDate day;List<String> history=new ArrayList<>();final List<NoteSummary> notes=new ArrayList<>();}
+    private static final class Detail {ResumeCard resume;String title,status;boolean archived;List<String> path,tags;LocalDate day;List<String> history=new ArrayList<>();final List<NoteSummary> notes=new ArrayList<>();}
     // Search reads only activity/category metadata, never notes, field values, money or marks.
     private static final String SEARCH_COLS="SELECT a.id,a.category_id,c.name,a.title,a.archived FROM activities a JOIN categories c ON c.id=a.category_id ";
     static final int SEARCH_PAGE=24;
@@ -59,6 +59,7 @@ public final class ActivitiesScreen {
     private long detailGeneration;
     void leaveSearch(){if(searchFlow!=null){searchFlow.epoch++;searchFlow=null;}}
     private boolean searchDetail(long id){return id>0&&searchFlow!=null&&searchFlow.opened==id&&selected==id;}
+    void openResume(long id){leaveActivityNavigation();backupPanel=false;historyPanel=false;archivePanel=false;compactOrder=false;selected=id;load();}
     void searchFromToday(){
         leaveActivityNavigation();selected=0;historyPanel=false;archivePanel=false;backupPanel=false;compactOrder=false;
         searchFlow=new SearchFlow();searchFlow.fromToday=true;load();
@@ -658,7 +659,7 @@ public final class ActivitiesScreen {
                 try{
                     Detail d=new Detail();
                     try(Cursor c=sql.rawQuery("SELECT title,archived FROM activities WHERE id=?",new String[]{Long.toString(id)})){if(!c.moveToFirst())throw new IllegalArgumentException("活动不存在");d.title=c.getString(0);d.archived=c.getLong(1)==1;}
-                    d.path=host.db.path(id);d.tags=host.db.tags(id);d.day=LocalDate.now(CN);d.status="未记录";
+                    d.resume=host.db.resumeCard();d.path=host.db.path(id);d.tags=host.db.tags(id);d.day=LocalDate.now(CN);d.status="未记录";
                     for(CalendarRules.Mark mark:host.db.marks(id))if(mark.date.equals(d.day))d.status=mark.status==CalendarRules.Status.DONE?"已完成":"已跳过";
                     try(Cursor c=sql.rawQuery("SELECT id,title FROM notes WHERE activity_id=? ORDER BY rowid",new String[]{Long.toString(id)})){
                         while(c.moveToNext()){
@@ -689,6 +690,11 @@ public final class ActivitiesScreen {
         marks.addView(host.button("跳过今天",()->mark(id,LocalDate.now(CN),CalendarRules.Status.SKIPPED)),new LinearLayout.LayoutParams(0,host.dp(52),1));body.addView(marks);
         ScrollView scroll=new ScrollView(host.activity);scroll.setContentDescription("activity-details-scroll");LinearLayout details=host.column();scroll.addView(details);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         details.addView(host.text(d.title,26,TodayScreen.INK));
+        final ResumeCard resume=d.resume;
+        if(resume==null||resume.id!=id||resume.stale){Button pin=host.button(resume!=null&&resume.id==id?"路径已变化，重新设为续办":"设为首页续办",()->{if(selected!=id||renderedGeneration!=detailGeneration)return;host.work(()->{host.db.pinResume(id);return true;},v->load(),null);});pin.setContentDescription("resume-pin-"+id);details.addView(pin);}
+        if(resume!=null&&resume.id==id){TextView next=host.text(resume.line,17,TodayScreen.INK);next.setContentDescription("resume-step-"+id);details.addView(next);
+            if(resume.canAdvance()){Button advance=host.button("完成这一步",()->{if(selected!=id||renderedGeneration!=detailGeneration)return;host.work(()->{host.db.advanceResume(resume);return true;},v->load(),()->{host.message("路径或进度已变化，请重新查看",true);load();});});advance.setContentDescription("resume-advance-"+id);details.addView(advance);}
+            Button remove=host.button("移除首页续办",()->{if(selected!=id||renderedGeneration!=detailGeneration)return;host.work(()->{host.db.unpinResume(id);return true;},v->load(),null);});remove.setContentDescription("resume-remove-"+id);details.addView(remove);}
         TextView note=host.text("手动记录，不会替你操作其他应用",14,TodayScreen.MUTED);note.setPadding(0,host.dp(6),0,host.dp(18));details.addView(note);
         details.addView(host.text(d.day+" · 中国时间",16,TodayScreen.MUTED));
         details.addView(host.button("打卡记录",()->{historyPanel=true;load();}));

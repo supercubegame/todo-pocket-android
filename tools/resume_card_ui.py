@@ -29,7 +29,10 @@ def run(w,ph,root):
  def cold():
   p=w.sh('pidof',APP);need(p.isdigit(),'PID');w.sh('am','force-stop',APP);need(w.sh(f'if pidof {APP}; then exit 1; else echo ABSENT; fi')=='ABSENT','not stopped');w.launch();need(w.sh('pidof',APP)!=p,'not cold')
  w.stage='pin-original';_activity_list(w);tap('activity-1');tap('resume-pin-1');step('第 1/2 步：First','pinned');tap('resume-advance-1');step('第 2/2 步：Next','advanced');w.press('今天');n=node('继续指定活动-1','home-card');need('第 2/2 步：Next' in n.get('text',''),'wrong home step');cold();tap('继续指定活动-1');step('第 2/2 步：Next','cold-owner')
- if ph=='resume_cold':
+ if ph=='resume_rewind':
+  w.stage='reopen-completed-step';tap('resume-advance-1');step('所有步骤已完成','completed');tap('resume-rewind-1');step('第 2/2 步：Next','reopened-last');w.press('今天');cold();tap('继续指定活动-1');step('第 2/2 步：Next','reopened-cold')
+  w.stage='back-to-first';tap('resume-rewind-1');step('第 1/2 步：First','back-first');w.press('今天');cold();tap('继续指定活动-1');step('第 1/2 步：First','first-cold');tap('resume-advance-1');step('第 2/2 步：Next','advance-again')
+ elif ph=='resume_cold':
   w.stage='finish-and-unpin';tap('resume-advance-1');step('所有步骤已完成','finished');tap('resume-remove-1');node('resume-pin-1');w.press('今天');node('从今天搜索活动','unpinned');need(not any(x.get('content-desc','').startswith('继续指定活动-') for x in w.last.iter('node')),'unexpected card')
  else:
   w.stage='changed-path';tap('activity-path-edit-1');guarded_edit(w);w.stage='verify-stale';step('路径已变化，请重新设为续办','stale');tap('resume-pin-1');step('第 1/2 步：First','reset');w.stage='archived-owner';tap('activity-archive-1');tap('archive-confirm');node('activity-restore-1');w.press('今天');node('从今天搜索活动','archived-hidden');need(not any(x.get('content-desc','').startswith('继续指定活动-') for x in w.last.iter('node')),'archived card or sibling shown')
@@ -40,5 +43,8 @@ def run(w,ph,root):
   for t in ('ledger','checkins','todos','notes','media'):
    assert list(a.execute('select * from '+t+' order by rowid'))==list(b.execute('select * from '+t+' order by rowid')),t
 
+  if ph=='resume_rewind':
+   for (t,) in a.execute("select name from sqlite_master where type='table'"):
+    need(sorted(a.execute('select * from '+t),key=repr)==sorted(b.execute('select * from '+t),key=repr),'unexpected database change: '+t)
   if ph=='resume_guard':
    need(list(b.execute('select activity_id,position,text from paths order by activity_id,position'))==[(1,0,'First'),(1,1,'NextX'),(2,0,'Other')],'path persisted under wrong owner or with unexpected text');need(list(b.execute('select id,archived from activities order by id'))==[(1,1),(2,0)],'wrong archive owner')

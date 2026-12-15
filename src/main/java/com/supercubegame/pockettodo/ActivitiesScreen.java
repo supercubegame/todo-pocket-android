@@ -694,6 +694,13 @@ public final class ActivitiesScreen {
         if(resume==null||resume.id!=id||resume.stale){Button pin=host.button(resume!=null&&resume.id==id?"路径已变化，重新设为续办":"设为首页续办",()->{if(selected!=id||renderedGeneration!=detailGeneration)return;host.work(()->{host.db.pinResume(id);return true;},v->load(),null);});pin.setContentDescription("resume-pin-"+id);details.addView(pin);}
         if(resume!=null&&resume.id==id){TextView next=host.text(resume.line,17,TodayScreen.INK);next.setContentDescription("resume-step-"+id);details.addView(next);
             if(resume.canAdvance()){Button advance=host.button("完成这一步",()->{if(selected!=id||renderedGeneration!=detailGeneration)return;host.work(()->{host.db.advanceResume(resume);return true;},v->load(),()->{host.message("路径或进度已变化，请重新查看",true);load();});});advance.setContentDescription("resume-advance-"+id);details.addView(advance);}
+            if(resume.canRewind()){
+                Button backStep=host.button("退回上一步",()->{
+                    if(selected!=id||renderedGeneration!=detailGeneration)return;
+                    host.work(()->{host.db.rewindResume(resume);return true;},v->load(),()->{host.message("路径或进度已变化，请重新查看",true);load();});
+                });
+                backStep.setContentDescription("resume-rewind-"+id);details.addView(backStep);
+            }
             Button remove=host.button("移除首页续办",()->{if(selected!=id||renderedGeneration!=detailGeneration)return;host.work(()->{host.db.unpinResume(id);return true;},v->load(),null);});remove.setContentDescription("resume-remove-"+id);details.addView(remove);}
         TextView note=host.text("手动记录，不会替你操作其他应用",14,TodayScreen.MUTED);note.setPadding(0,host.dp(6),0,host.dp(18));details.addView(note);
         details.addView(host.text(d.day+" · 中国时间",16,TodayScreen.MUTED));

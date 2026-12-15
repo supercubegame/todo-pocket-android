@@ -35,6 +35,7 @@ public final class AppDatabase extends SQLiteOpenHelper {
     synchronized void pinResume(long id){ResumeCard v=resumeFor(id,false);require(v!=null,"活动不可用");ResumeCard old=resumeCard();if(old!=null&&old.id==id&&!old.stale)return;
         require(viewPrefs.edit().putLong("resume-owner",id).putString("resume-path",v.signature).putInt("resume-index",0).commit(),"续办位置未保存");}
     synchronized void advanceResume(ResumeCard shown){ResumeCard now=resumeCard();require(shown.same(now)&&now.canAdvance(),"路径或进度已变化");require(viewPrefs.edit().putInt("resume-index",now.index+1).commit(),"续办进度未保存");}
+    synchronized void rewindResume(ResumeCard shown){ResumeCard now=resumeCard();require(now!=null,"续办活动不可用");int previous=now.rewindFrom(shown);require(viewPrefs.edit().putInt("resume-index",previous).commit(),"续办进度未保存");}
     synchronized void unpinResume(long id){require(viewPrefs.getLong("resume-owner",0)==id,"续办目标已变化");require(viewPrefs.edit().remove("resume-owner").remove("resume-path").remove("resume-index").commit(),"续办位置未清除");}
     private final Schema3Store schema3;
     private final Schema4Store schema4;

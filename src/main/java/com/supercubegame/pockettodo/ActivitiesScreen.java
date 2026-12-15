@@ -47,7 +47,7 @@ public final class ActivitiesScreen {
         String label(){return title+"\n"+categoryName+" · 活动 #"+id+(archived?" · 已归档":"");}
     }
     static final class SearchFlow {
-        String text="";boolean archives,submitted;long epoch,opened;
+        String text="";boolean fromToday,archives,submitted;long epoch,opened;
         final ArrayList<Long> pages=new ArrayList<>();SearchFlow(){pages.add(0L);}
         long after(){return pages.get(pages.size()-1);}
         void change(String query,boolean include){text=query;archives=include;submitted=false;pages.clear();pages.add(0L);epoch++;}
@@ -58,10 +58,14 @@ public final class ActivitiesScreen {
     private long detailGeneration;
     void leaveSearch(){if(searchFlow!=null){searchFlow.epoch++;searchFlow=null;}}
     private boolean searchDetail(long id){return id>0&&searchFlow!=null&&searchFlow.opened==id&&selected==id;}
+    void searchFromToday(){
+        leaveActivityNavigation();selected=0;historyPanel=false;archivePanel=false;backupPanel=false;compactOrder=false;
+        searchFlow=new SearchFlow();searchFlow.fromToday=true;load();
+    }
     boolean backFromSearch(){
         if(searchFlow==null)return false;
         if(searchDetail(selected)){searchFlow.opened=0;selected=0;historyPanel=false;archivePanel=false;load();return true;}
-        if(selected==0){leaveSearch();load();return true;}return false;
+        if(selected==0){boolean today=searchFlow.fromToday;leaveSearch();if(today)host.returnToToday();else load();return true;}return false;
     }
     static List<SearchHit> searchRead(android.database.sqlite.SQLiteDatabase db,String raw,boolean archives,long after){
         String term=raw.trim();List<SearchHit> hits=new ArrayList<>();if(term.isEmpty()||after<0)return hits;
@@ -74,7 +78,7 @@ public final class ActivitiesScreen {
         final SearchFlow s;final ScrollView scroll;final LinearLayout panel,rows;final EditText input;final CheckBox archives;final TextView help;
         SearchPage(SearchFlow state){
             s=state;LinearLayout body=host.content();scroll=new ScrollView(host.activity);scroll.setTag("activity-search-scroll");panel=host.column();panel.setFocusableInTouchMode(true);scroll.addView(panel);body.addView(scroll,new LinearLayout.LayoutParams(-1,-1));
-            LinearLayout bar=new LinearLayout(host.activity);bar.addView(host.text("搜索活动",22,TodayScreen.INK),new LinearLayout.LayoutParams(0,-2,1));Button back=host.button("返回分类",()->{if(active())backFromSearch();});back.setTag("activity-search-back");bar.addView(back);panel.addView(bar);
+            LinearLayout bar=new LinearLayout(host.activity);bar.addView(host.text("搜索活动",22,TodayScreen.INK),new LinearLayout.LayoutParams(0,-2,1));Button back=host.button(s.fromToday?"返回今天":"返回分类",()->{if(active())backFromSearch();});back.setTag("activity-search-back");bar.addView(back);panel.addView(bar);
             input=host.field("活动标题关键词",false);input.setTag("activity-search-query");input.setHint("输入活动标题");input.setText(s.text);input.setSelection(input.length());input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);panel.addView(input,new LinearLayout.LayoutParams(-1,-2));
             LinearLayout actions=new LinearLayout(host.activity);archives=new CheckBox(host.activity);archives.setText("包含已归档");archives.setMinHeight(host.dp(48));archives.setTag("activity-search-archives");archives.setChecked(s.archives);actions.addView(archives,new LinearLayout.LayoutParams(0,-2,1));Button go=host.button("搜索",()->submit(true));go.setTag("activity-search-submit");actions.addView(go);panel.addView(actions);
             help=host.text("输入标题后搜索，只查活动名称。",15,TodayScreen.MUTED);help.setTag("activity-search-status");help.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);panel.addView(help);rows=host.column();panel.addView(rows);panel.requestFocus();

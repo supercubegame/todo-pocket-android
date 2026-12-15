@@ -39,6 +39,7 @@ public final class ActivitiesScreen {
     private static final String SEARCH_COLS="SELECT a.id,a.category_id,c.name,a.title,a.archived FROM activities a JOIN categories c ON c.id=a.category_id ";
     static final int SEARCH_PAGE=24;
     static final String SEARCH_MATCH=SEARCH_COLS+"WHERE a.id>CAST(? AS INTEGER) AND (a.archived=0 OR ?='1') AND instr(lower(a.title),lower(?))>0 ORDER BY a.id LIMIT 25";
+    static final String CATEGORY_SEARCH=SEARCH_COLS+"WHERE a.category_id=CAST(? AS INTEGER) AND a.id>CAST(? AS INTEGER) AND (a.archived=0 OR ?='1') AND instr(lower(a.title),lower(?))>0 ORDER BY a.id LIMIT 25";
     static final String SEARCH_BY_ID=SEARCH_COLS+"WHERE a.id=CAST(? AS INTEGER)";
     static final class SearchHit {
         final long id,category;final String categoryName,title;final boolean archived;
@@ -47,7 +48,7 @@ public final class ActivitiesScreen {
         String label(){return title+"\n"+categoryName+" · 活动 #"+id+(archived?" · 已归档":"");}
     }
     static final class SearchFlow {
-        String text="";boolean fromToday,archives,submitted;long epoch,opened;
+        String text="";long scopeId;String scopeName="";boolean fromToday,archives,submitted;long epoch,opened;
         final ArrayList<Long> pages=new ArrayList<>();SearchFlow(){pages.add(0L);}
         long after(){return pages.get(pages.size()-1);}
         void change(String query,boolean include){text=query;archives=include;submitted=false;pages.clear();pages.add(0L);epoch++;}
@@ -68,18 +69,24 @@ public final class ActivitiesScreen {
         if(selected==0){boolean today=searchFlow.fromToday;leaveSearch();if(today)host.returnToToday();else load();return true;}return false;
     }
     static List<SearchHit> searchRead(android.database.sqlite.SQLiteDatabase db,String raw,boolean archives,long after){
+        return searchRead(db,raw,archives,after,0);
+    }
+    static List<SearchHit> searchRead(android.database.sqlite.SQLiteDatabase db,String raw,boolean archives,long after,long scopeId){
+        if(scopeId<0)throw new IllegalArgumentException("无效分类编号");
         String term=raw.trim();List<SearchHit> hits=new ArrayList<>();if(term.isEmpty()||after<0)return hits;
-        try(Cursor c=db.rawQuery(SEARCH_MATCH,new String[]{Long.toString(after),archives?"1":"0",term})){while(c.moveToNext())hits.add(new SearchHit(c));}return hits;
+        try(Cursor c=db.rawQuery(scopeId==0?SEARCH_MATCH:CATEGORY_SEARCH,scopeId==0?new String[]{Long.toString(after),archives?"1":"0",term}:new String[]{Long.toString(scopeId),Long.toString(after),archives?"1":"0",term})){while(c.moveToNext())hits.add(new SearchHit(c));}return hits;
     }
     static boolean searchStillCurrent(android.database.sqlite.SQLiteDatabase db,SearchHit hit){
         try(Cursor c=db.rawQuery(SEARCH_BY_ID,new String[]{Long.toString(hit.id)})){return c.moveToFirst()&&hit.same(new SearchHit(c))&&!c.moveToNext();}
     }
     private final class SearchPage {
+        Button scopeButton;
         final SearchFlow s;final ScrollView scroll;final LinearLayout panel,rows;final EditText input;final CheckBox archives;final TextView help;
         SearchPage(SearchFlow state){
             s=state;LinearLayout body=host.content();scroll=new ScrollView(host.activity);scroll.setTag("activity-search-scroll");panel=host.column();panel.setFocusableInTouchMode(true);scroll.addView(panel);body.addView(scroll,new LinearLayout.LayoutParams(-1,-1));
             LinearLayout bar=new LinearLayout(host.activity);bar.addView(host.text("搜索活动",22,TodayScreen.INK),new LinearLayout.LayoutParams(0,-2,1));Button back=host.button(s.fromToday?"返回今天":"返回分类",()->{if(active())backFromSearch();});back.setTag("activity-search-back");bar.addView(back);panel.addView(bar);
             input=host.field("活动标题关键词",false);input.setTag("activity-search-query");input.setHint("输入活动标题");input.setText(s.text);input.setSelection(input.length());input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);panel.addView(input,new LinearLayout.LayoutParams(-1,-2));
+            scopeButton=host.button(scopeLabel(),this::chooseScope);scopeButton.setContentDescription("选择搜索范围");panel.addView(scopeButton,new LinearLayout.LayoutParams(-1,-2));
             LinearLayout actions=new LinearLayout(host.activity);archives=new CheckBox(host.activity);archives.setText("包含已归档");archives.setMinHeight(host.dp(48));archives.setTag("activity-search-archives");archives.setChecked(s.archives);actions.addView(archives,new LinearLayout.LayoutParams(0,-2,1));Button go=host.button("搜索",()->submit(true));go.setTag("activity-search-submit");actions.addView(go);panel.addView(actions);
             help=host.text("输入标题后搜索，只查活动名称。",15,TodayScreen.MUTED);help.setTag("activity-search-status");help.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);panel.addView(help);rows=host.column();panel.addView(rows);panel.requestFocus();
             input.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence x,int st,int ct,int af){}public void onTextChanged(CharSequence x,int st,int before,int count){changed();}public void afterTextChanged(android.text.Editable e){}});
@@ -87,14 +94,26 @@ public final class ActivitiesScreen {
             if(s.submitted)submit(false);
         }
         boolean active(){return searchFlow==s&&s.opened==0&&selected==0&&scroll.isAttachedToWindow()&&!host.activity.isFinishing()&&!host.activity.isDestroyed();}
+        String scopeLabel(){return s.scopeId==0?"搜索范围：全部分类":"搜索范围："+s.scopeName+" · #"+s.scopeId;}
+        void chooseScope(){
+            if(!active())return;final long before=s.epoch;
+            host.readForDisplay(()->{List<Category> list=new ArrayList<>();try(Cursor c=host.db.getReadableDatabase().rawQuery("SELECT id,name FROM categories ORDER BY position,id",null)){while(c.moveToNext())list.add(new Category(c.getLong(0),c.getString(1)));}return list;},cats->{
+                if(!active()||before!=s.epoch)return;String[] names=new String[cats.size()+1];names[0]="全部分类";int current=0;
+                for(int i=0;i<cats.size();i++){Category c=cats.get(i);names[i+1]=c.name+" · #"+c.id;if(c.id==s.scopeId)current=i+1;}
+                new AlertDialog.Builder(host.activity).setTitle("选择搜索范围").setSingleChoiceItems(names,current,(dialog,i)->{
+                    dialog.dismiss();if(!active()||before!=s.epoch)return;Category c=i==0?null:cats.get(i-1);s.scopeId=c==null?0:c.id;s.scopeName=c==null?"":c.name;
+                    scopeButton.setText(scopeLabel());changed();if(!s.text.trim().isEmpty())submit(true);
+                }).setNegativeButton("取消",null).show();
+            });
+        }
         void changed(){if(!active())return;s.change(input.getText().toString(),archives.isChecked());rows.removeAllViews();help.setText("输入标题后搜索，只查活动名称。");}
         void submit(boolean fresh){
             if(!active())return;if(fresh)s.change(input.getText().toString(),archives.isChecked());
-            final String term=s.text.trim();final long cursor=s.after();final boolean include=s.archives;final long ticket=++s.epoch;
+            final String term=s.text.trim();final long cursor=s.after();final boolean include=s.archives;final long scopeId=s.scopeId;final long ticket=++s.epoch;
             rows.removeAllViews();if(term.isEmpty()){s.submitted=false;help.setText("请输入活动标题。");return;}
             android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)host.activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);if(ime!=null)ime.hideSoftInputFromWindow(input.getWindowToken(),0);panel.requestFocus();
             help.setText("正在搜索…");s.submitted=true;
-            host.work(()->searchRead(host.db.getReadableDatabase(),term,include,cursor),hits->{
+            host.work(()->searchRead(host.db.getReadableDatabase(),term,include,cursor,scopeId),hits->{
                 if(!active()||ticket!=s.epoch)return;int n=Math.min(SEARCH_PAGE,hits.size());help.setText(n==0?"没有匹配的活动。":"第 "+s.pages.size()+" 页 · 本页 "+n+" 项");
                 for(int i=0;i<n;i++){final SearchHit hit=hits.get(i);Button open=host.button(hit.label(),()->{});open.setTag("activity-search-hit-"+hit.id);open.setContentDescription(hit.label().replace('\n','，'));open.setOnClickListener(v->{if(!active()||!open.isEnabled()||!open.isAttachedToWindow()||s.epoch!=ticket)return;
                     host.work(()->searchStillCurrent(host.db.getReadableDatabase(),hit),valid->{if(!active()||s.epoch!=ticket)return;if(!valid){help.setText("活动已变化，请重新搜索。");s.epoch++;rows.removeAllViews();return;}

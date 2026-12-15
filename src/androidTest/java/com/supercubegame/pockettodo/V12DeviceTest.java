@@ -669,8 +669,7 @@ public final class V12DeviceTest extends Instrumentation {
      * go through real visible widgets. The oracle opens a separate read-only SQLite handle. */
     private void moneyAct(CalendarScreen cal,String id,String text,long end)throws Exception{
         long until=Math.min(end,android.os.SystemClock.uptimeMillis()+7000);boolean[] done={false};
-        boolean probe=observeReopenedFilter&&"book-filter".equals(key);long entered=android.os.SystemClock.uptimeMillis();int[] scans={0,0,0,0};
-        while(!done[0]&&android.os.SystemClock.uptimeMillis()<until){runOnMainSync(()->{if(probe)scans[0]++;
+        while(!done[0]&&android.os.SystemClock.uptimeMillis()<until){runOnMainSync(()->{
             try{android.app.AlertDialog dlg=moneyDialog(cal);if(dlg==null||!dlg.isShowing())return;
                 List<android.view.View> found=new ArrayList<>();moneyViews(dlg.getWindow().getDecorView(),id,text!=null,text!=null,found);moneyNeed(found.size()<=1,"duplicate dialog action "+id);
                 if(found.size()==1){android.view.View v=found.get(0);v.requestRectangleOnScreen(new android.graphics.Rect(0,0,v.getWidth(),v.getHeight()),true);android.graphics.Rect visible=new android.graphics.Rect();if(!v.getGlobalVisibleRect(visible)||visible.isEmpty())return;
@@ -757,7 +756,8 @@ public final class V12DeviceTest extends Instrumentation {
     private void filterCapture(android.app.Activity a){try{StringBuilder tree=new StringBuilder();runOnMainSync(()->filterTree(a.getWindow().getDecorView(),0,tree));try(FileOutputStream f=getTargetContext().openFileOutput("filter-tree.txt",0)){f.write(tree.toString().getBytes("UTF-8"));}Bitmap b=getUiAutomation().takeScreenshot();if(b!=null){try(FileOutputStream f=getTargetContext().openFileOutput("filter-failure.png",0)){b.compress(Bitmap.CompressFormat.PNG,100,f);}finally{b.recycle();}}}catch(Exception ex){log.append("FILTER_CAPTURE_ERROR ").append(ex.getClass().getName()).append('\n');}}
     private void searchWidget(android.app.Activity a,String key,String value,boolean click,long budget)throws Exception{
         long until=Math.min(budget,android.os.SystemClock.uptimeMillis()+8000);boolean[] done={false};android.view.View[] located={null};boolean[] scrolled={false};
-        while(!done[0]&&android.os.SystemClock.uptimeMillis()<until){runOnMainSync(()->{
+        boolean probe=observeReopenedFilter&&"book-filter".equals(key);long entered=android.os.SystemClock.uptimeMillis();int[] scans={0,0,0,0};
+        while(!done[0]&&android.os.SystemClock.uptimeMillis()<until){runOnMainSync(()->{if(probe)scans[0]++;
             ArrayList<android.view.View> found=new ArrayList<>();searchFind(a.getWindow().getDecorView(),key,found);searchNeed(found.size()<=1,"ambiguous control "+key);if(found.isEmpty())return;if(probe)scans[1]++;android.view.View v=found.get(0);
             if(value!=null&&!(v instanceof android.widget.EditText)&&(!(v instanceof android.widget.TextView)||!value.contentEquals(((android.widget.TextView)v).getText())))return;
             if(!click&&!(v instanceof android.widget.EditText&&value!=null)){done[0]=true;return;}

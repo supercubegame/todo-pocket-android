@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = 801d1ff1efcd7bdbb2c00ccff61f343dc7983cbc
+          test "$(git show -s --format=%P HEAD)" = 761265e025156a4b3ed4217358190626b222aa46
           test -x "$JAVA_HOME_17_X64/bin/java"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
@@ -83,7 +83,7 @@ jobs:
           persist-credentials: false
       - name: Verify candidate parent
         run: |
-          test "$(git show -s --format=%P HEAD)" = 801d1ff1efcd7bdbb2c00ccff61f343dc7983cbc
+          test "$(git show -s --format=%P HEAD)" = 761265e025156a4b3ed4217358190626b222aa46
           mkdir -p "$RUNNER_TEMP/worker-output"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
